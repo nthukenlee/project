@@ -1,4 +1,6 @@
 import os
+from collections import Counter
+from copy import deepcopy
 from pathlib import Path
 import tempfile
 import unittest
@@ -14,7 +16,7 @@ from nthu_adventure.expedition import (
     Encounter, choose_events, main_route, outbreak_site, valid_route,
 )
 from nthu_adventure.survival import Run, body, nearby_targets, simulate, Actor
-from nthu_adventure.survival_game import Game
+from nthu_adventure.survival_game import Game, MAP_FOCUS
 
 
 class ExpeditionTests(unittest.TestCase):
@@ -37,6 +39,12 @@ class ExpeditionTests(unittest.TestCase):
             seen.update(event.event for event in plan.values())
             casts.add(tuple(event.person for event in plan.values()))
             self.assertEqual(len(set(event.person for event in plan.values())), len(plan))
+            self.assertEqual(len({event.actor_id for event in plan.values()}), len(plan))
+            indoor_choices = Counter(
+                tuple(sorted(choice["operation"] for choice in EVENTS[plan[area].event]["choices"].values()))
+                for area in ROOM_EVENTS
+            )
+            self.assertGreaterEqual(len(indoor_choices), 27)
             outdoors = sum(key in OUTDOOR_POINTS for key in plan)
             counts.add(outdoors)
             self.assertEqual(len(plan), len(ROOM_EVENTS) + outdoors)
@@ -46,6 +54,97 @@ class ExpeditionTests(unittest.TestCase):
         self.assertEqual(len(casts), 100)
         self.assertEqual(counts, set(range(MIN_OUTDOOR_EVENTS, MAX_OUTDOOR_EVENTS + 1)))
         self.assertEqual(choose_events(41), choose_events(41))
+
+    def test_old_unseen_delta_event_is_replaced_without_rewriting_a_resolved_event(self):
+        previous = {
+            "delta_hall": Encounter("classroom_route", "student", 1),
+            "general_2": Encounter("classroom_route", "student", 2, "resolved", 1072, "route_marked"),
+        }
+        plan = choose_events(41, previous)
+        self.assertIn(plan["delta_hall"].event, ROOM_EVENTS["delta_hall"])
+        self.assertEqual(plan["general_2"], previous["general_2"])
+
+    def test_indoor_event_options_have_playable_and_localized_results(self):
+        game = self.game
+        self.addCleanup(game.localizer.set_language, game.localizer.language)
+        state = game.run_state
+        state.start_outbreak()
+        state.blackout = True
+        state.elapsed = 95
+        state.hunger = state.thirst = 45
+        state.injury_until = state.elapsed + 35
+        state.pack["food"] = state.pack["water"] = 2
+        state.add_gear("bat")
+        baseline = deepcopy(state)
+        for area, events in ROOM_EVENTS.items():
+            for event_id in events:
+                for option, choice in EVENTS[event_id]["choices"].items():
+                    with self.subTest(area=area, event=event_id, option=option):
+                        run = game.run_state = deepcopy(baseline)
+                        run.area, run.position = area, game.rooms[area].event_point
+                        event = Encounter(event_id, EVENTS[event_id]["roles"][0], 0, clock=run.minute)
+                        run.encounters[area] = event
+                        game.scene = "play"
+                        game.key(pygame.K_e)
+                        action = f"event_{option}/{area}"
+                        self.assertIn(action, game.options)
+                        for locale in ("zh_TW", "en"):
+                            game.localizer.set_language(locale)
+                            self.assertFalse(game.encounters.option_label(action).startswith("["))
+                        game.key(getattr(pygame, "K_" + option))
+                        self.assertTrue(event.outcome)
+                        for locale in ("zh_TW", "en"):
+                            game.localizer.set_language(locale)
+                            self.assertFalse(game.tr(game.encounters.result_key(event)).startswith("["))
+                            if event_id == "mt_aisle_report":
+                                game.draw((0, 0))
+                        arg = choice.get("arg", "")
+                        operation = choice["operation"]
+                        if operation == "open_room":
+                            self.assertIn(arg, game.rooms[area].sections)
+                            self.assertIn(arg, game.store.load().open_rooms[area])
+                        elif operation == "restore_lights":
+                            self.assertEqual(game.stations[area][arg].effect, "power")
+                            self.assertIn(arg, run.station_uses)
+                        elif operation == "seal_door":
+                            gate = area + ("/side" if arg.startswith("side:") else "")
+                            if gate.endswith("/side"):
+                                self.assertIn(area, game.slots.side_entries)
+                            self.assertGreater(run.latched[gate], run.elapsed)
+                        elif operation == "sound_decoy":
+                            self.assertEqual(run.lure_area, area)
+                            self.assertFalse(game.collides(body(run.lure_point)))
+                            self.assertGreater(run.lure_until, run.elapsed)
+                        elif operation == "first_aid":
+                            self.assertEqual(run.injury_until, 0)
+                        elif operation == "recover_need":
+                            self.assertGreater(getattr(run, arg.split(":")[0]), 45)
+                        elif operation == "get_key":
+                            self.assertEqual(run.pack["key"], 1)
+        legacy = Encounter("mt_aisle_report", "aide", 0, "resolved", 1072, "route_verified")
+        for locale in ("zh_TW", "en"):
+            game.localizer.set_language(locale)
+            self.assertFalse(game.tr(game.encounters.result_key(legacy)).startswith("["))
+
+    def test_new_classroom_event_verifies_the_side_door_only_if_chosen(self):
+        game = self.game
+        for option, outcome, prepared in ((pygame.K_1, "route_verified", True), (pygame.K_2, "evacuated", False)):
+            with self.subTest(outcome=outcome):
+                game.begin(103)
+                game.finish_intro()
+                state = game.run_state
+                state.start_outbreak()
+                state.area = "general_2"
+                state.position = game.rooms[state.area].event_point
+                event = Encounter("classroom_roll_call", "student", 0)
+                state.encounters[state.area] = event
+                game.key(pygame.K_e)
+                self.assertEqual(game.scene, "card")
+                game.key(option)
+                self.assertEqual(event.outcome, outcome)
+                self.assertEqual(state.exit_prepared, prepared)
+                self.assertEqual(game.store.load().exit_prepared, prepared)
+                self.assertEqual(bool(game.card_waypoint), prepared)
 
     def test_clock_blackout_and_two_outbreak_triggers(self):
         g = self.game
@@ -86,12 +185,12 @@ class ExpeditionTests(unittest.TestCase):
         g.update(18)
         self.assertEqual(r.clock, "18:00")
 
-    def test_all_twenty_interiors_open_and_their_encounters_accept_input(self):
+    def test_all_interiors_open_and_their_encounters_accept_input(self):
         g = self.game
         r = g.run_state
         r.start_outbreak()
         r.elapsed = (DARK_MINUTE + 10 - START_MINUTE) * MINUTE_SECONDS
-        self.assertEqual(len(g.rooms), 20)
+        self.assertEqual(len(g.rooms), 36)
         r.add_gear("key")
         for key, room in g.rooms.items():
             with self.subTest(building=key):
@@ -241,6 +340,8 @@ class ExpeditionTests(unittest.TestCase):
         route = dict(zip(MAIN_STEPS, tuple(ROOM_EVENTS)[:4], strict=True))
         payload["route"] = route
         payload["observations"] = ["manifest", "echo_log"]
+        payload.pop("exit_prepared")
+        payload["encounters"]["general_2"].update(status="resolved", outcome="route_verified")
         outdoor = [key for key in payload["encounters"] if key in OUTDOOR_POINTS]
         for key in outdoor[4:]:
             payload["encounters"].pop(key)
@@ -248,6 +349,7 @@ class ExpeditionTests(unittest.TestCase):
         loaded = Run.read(payload)
         self.assertEqual(loaded.route, route)
         self.assertEqual(loaded.goal, "lock_log")
+        self.assertTrue(loaded.exit_prepared)
         self.assertGreater(len(loaded.encounters), len(old))
         self.assertEqual({key: asdict(loaded.encounters[key]) for key in old}, old)
 
@@ -323,6 +425,8 @@ class ExpeditionTests(unittest.TestCase):
         game.key(pygame.K_m)
         self.assertEqual(game.scene, "map")
         self.assertEqual(run.event_progress["mission"]["area"], "general_4")
+        self.assertEqual(game.map_selected, "general_4")
+        self.assertEqual(game.map_waypoint(), ("general_4", run.event_progress["mission"]["point"]))
         game.key(pygame.K_m)
         self.assertEqual(game.scene, "card")
         game.key(pygame.K_ESCAPE)
@@ -335,6 +439,43 @@ class ExpeditionTests(unittest.TestCase):
         self.assertNotIn("mission", run.event_progress)
         self.assertEqual(run.pack["food"], 1)
         self.assertEqual(event.outcome, "parcel_delivered")
+
+    def test_event_result_map_ignores_an_unrelated_waypoint(self):
+        game = self.game
+        run = game.run_state
+        run.start_outbreak()
+        run.area = "general_4"
+        run.position = game.rooms[run.area].event_point
+        run.encounters = {run.area: Encounter("parcel_shift", "worker", 0)}
+        run.add_gear("food")
+        prior = "campus", game.slots.lake
+        run.event_progress["waypoint"] = prior
+        game.interact()
+        game.resolve("event_1/general_4")
+        self.assertEqual(run.encounters[run.area].outcome, "exchange_water")
+        game.key(pygame.K_m)
+        self.assertEqual(game.scene, "map")
+        self.assertIsNone(game.map_waypoint())
+        self.assertIsNone(game.map_selected)
+        game.action("map_back")
+        self.assertEqual(game.scene, "card")
+        game.key(pygame.K_ESCAPE)
+        game.key(pygame.K_m)
+        self.assertEqual(game.map_waypoint(), prior)
+
+    def test_event_map_uses_whole_campus_for_a_distant_waypoint(self):
+        game = self.game
+        game.run_state.start_outbreak()
+        target = next(point for point in game.map_points.values() if not MAP_FOCUS.collidepoint(point))
+        game.map_zoom = True
+        game.show("encounter.parcel_shift.title", "encounter.parcel_shift.text",
+                  encounter=True, waypoint=("campus", target))
+        game.key(pygame.K_m)
+        self.assertEqual(game.scene, "map")
+        self.assertFalse(game.map_zoom)
+        self.assertTrue(game.map_layer()[1].collidepoint(target))
+        game.key(pygame.K_ESCAPE)
+        self.assertEqual(game.scene, "card")
 
     def test_bad_list_sends_player_to_wrong_site_then_updates_marker(self):
         game = self.game

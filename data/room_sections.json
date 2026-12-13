@@ -1,0 +1,86 @@
+{
+  "delta_hall": [
+    ["room.delta_102",[176,358,168,100],[375,402]],
+    ["room.delta_103",[176,246,168,101],[375,290]],
+    ["room.delta_104",[176,106,169,105],[275,230]],
+    ["room.delta_105",[359,106,162,105],[396,244]],
+    ["room.delta_106",[534,106,163,105],[570,244]],
+    ["room.delta_107",[710,106,168,105],[745,244]],
+    ["room.delta_108",[942,235,162,104],[908,298]],
+    ["room.delta_109",[942,351,162,114],[908,413]]
+  ],
+  "education": [
+    ["room.115",[400,117,157,199],[513,352]],
+    ["room.113",[646,187,164,129],[847,255]]
+  ],
+  "general_3": [
+    ["room.gen3_101",[492,110,585,294],[558,430]],
+    ["room.gen3_107",[178,163,300,206],[346,393]]
+  ],
+  "general_4": [
+    ["room.class121",[564,155,510,250],[576,441]]
+  ],
+  "engineering_1": [
+    ["room.eng101",[427,107,620,275],[751,419]]
+  ],
+  "physics": [
+    ["room.phys124",[252,114,781,302],[564,461]]
+  ],
+  "chemistry": [
+    ["room.chem125",[211,125,522,291],[602,459]]
+  ],
+  "ren_hall": [
+    ["room.ren_meeting",[483,156,315,155],[657,333]],
+    ["room.ren_study",[877,140,183,204],[939,359]]
+  ],
+  "admin_hall": [
+    ["room.admin110",[803,169,279,158],[824,354]],
+    ["room.admin112",[822,440,270,127],[843,420]]
+  ],
+  "engineering_2": [
+    ["room.eng3_core",[432,124,628,330],[661,495]]
+  ],
+  "auditorium": [
+    ["room.floor_auditorium_1",[265,124,750,366],[637,522]]
+  ],
+  "natural_science": [
+    ["room.floor_natural_science_0",[209,132,428,222],[498,384]]
+  ],
+  "life_science_2": [
+    ["room.floor_life_science_2_2",[739,129,250,141],[970,291]]
+  ],
+  "biomedical": [
+    ["room.floor_biomedical_1",[279,130,300,243],[641,261]],
+    ["room.floor_biomedical_2",[730,165,306,181],[893,380]]
+  ],
+  "tsmc_hall": [
+    ["room.floor_tsmc_hall_0",[162,130,441,274],[384,432]],
+    ["room.floor_tsmc_hall_1",[691,126,298,220],[663,369]]
+  ],
+  "chemical_engineering": [
+    ["room.floor_chemical_engineering_2",[751,126,321,213],[1047,373]]
+  ],
+  "clinic": [
+    ["room.floor_clinic_1",[690,162,344,188],[906,389]]
+  ],
+  "old_incubator": [
+    ["room.floor_old_incubator_1",[618,150,385,212],[846,408]]
+  ],
+  "mechanical_chemistry": [
+    ["room.floor_mechanical_chemistry_0",[212,139,381,256],[561,429]],
+    ["room.floor_mechanical_chemistry_1",[610,164,442,212],[792,419]]
+  ],
+  "materials_tech": [
+    ["room.floor_materials_tech_0",[196,147,364,242],[514,426]]
+  ],
+  "materials_lab": [
+    ["room.floor_materials_lab_0",[244,127,336,250],[502,414]]
+  ],
+  "faculty_housing": [
+    ["room.guest_room_a",[628,140,238,166],[857,335]],
+    ["room.guest_room_b",[881,140,174,166],[895,335]]
+  ],
+  "alloy_lab": [
+    ["room.floor_alloy_lab_1",[537,147,387,198],[864,385]]
+  ]
+}

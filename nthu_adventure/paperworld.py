@@ -8,6 +8,7 @@ from .content import BUILDINGS, DORMS, ARCHITECTURE, LANDSCAPES, SCENERY_POINTS,
 from .geometry import pixel_points, smooth_path, smooth_polygon, stroke, distance_to_path
 from .architecture import tsinghua_lab, life_science_2
 from .character_art import figure
+from .oblique import FIRST_FLOORS, draw_wall_window, exterior
 
 ASSETS = ROOT / "assets" / "painted"
 INK = (48, 58, 54)
@@ -149,11 +150,11 @@ class Characters:
         lean = {"hunter": 9, "caller": -5, "crawler": 8, "mimic": 0, "brute": 3}.get(variant, 2)
         return pygame.transform.rotozoom(sprite, edge * (-14 if windup else stride_tilt - lean), 1)
 
-    def draw_zombie(self, target, position, enemy, tick):
+    def draw_zombie(self, target, position, enemy, tick, *, direction=None):
         variant = getattr(enemy, "kind", "wanderer")
         cadence = {"hunter": 126, "crawler": 111, "brute": 254, "mimic": 158}.get(variant, 212)
         frame = tick // cadence % 4 if enemy.moving else 0
-        key = (variant, enemy.facing, frame, bool(enemy.windup))
+        key = (variant, direction or enemy.facing, frame, bool(enemy.windup))
         if key not in self.zombie_frames:
             self.zombie_frames[key] = self.zombie_sprite(*key)
         sprite = self.zombie_frames[key]
@@ -241,6 +242,7 @@ class PaperWorld:
         self.materials=[pygame.transform.smoothscale(crop_cell(materials,i%2,i//2),(256,256)) for i in range(4)]
         self.ground=pygame.Surface((WORLD_WIDTH,WORLD_HEIGHT))
         self.trees=[]
+        self.building_layers={}
         self._build()
 
     def _build(self):
@@ -456,7 +458,17 @@ class PaperWorld:
         rect=pygame.Rect(b["rect"].pixels())
         pygame.draw.rect(self.ground,(204,200,179),(rect.left-3,rect.bottom-3,rect.width+6,12),border_radius=3)
         original=self.facades[b["id"]]
-        self.ground.blit(pygame.transform.smoothscale(original,rect.size),rect)
+        if b["id"] in FIRST_FLOORS:
+            silhouette = rect.inflate(0, 26).move(0,-13)
+            sprite = exterior(b["id"],original,silhouette.size)
+            faded = sprite.copy()
+            faded.set_alpha(135)
+            shadow = pygame.Surface((rect.width+16,23),pygame.SRCALPHA)
+            pygame.draw.ellipse(shadow,(52,62,49,100),shadow.get_rect())
+            self.ground.blit(shadow,(rect.left-4,rect.bottom-19))
+            self.building_layers[b["id"]] = (silhouette, sprite, faded)
+        else:
+            self.ground.blit(pygame.transform.smoothscale(original,rect.size),rect)
         door=self.door(b)
         pygame.draw.rect(self.ground,(220,215,194),(door.x-27,rect.bottom-3,54,13))
         pygame.draw.line(self.ground,(174,171,153),(door.x-27,rect.bottom+4),(door.x+27,rect.bottom+4),1)
@@ -470,6 +482,17 @@ class PaperWorld:
         rect=pygame.Rect(b["rect"].pixels())
         return pygame.Vector2(rect.centerx,rect.bottom+17)
 
+    def facade_window_sill(self, key, world_x):
+        rect, sprite, _ = self.building_layers[key]
+        x = round(world_x - rect.x)
+        if not 15 <= x < rect.width - 15:
+            return None
+        for y in range(rect.height - 21, round(rect.height * .60), -3):
+            if all(sprite.get_at((sx, sy)).a > 190
+                   for sx in (x-14, x, x+14) for sy in (y-19, y-9, y+3)):
+                return rect.x + x, rect.y + y
+        return None
+
     def collides(self,rect):
         if rect.left<10 or rect.top<10 or rect.right>WORLD_WIDTH-10 or rect.bottom>WORLD_HEIGHT-10: return True
         if any(rect.colliderect(r) for r in self.collision_rects): return True
@@ -480,9 +503,18 @@ class PaperWorld:
     def camera_for(self,x,y):
         return pygame.Rect(max(0,min(WORLD_WIDTH-INTERNAL_WIDTH,round(x-INTERNAL_WIDTH/2))),max(0,min(WORLD_HEIGHT-INTERNAL_HEIGHT,round(y-INTERNAL_HEIGHT/2))),INTERNAL_WIDTH,INTERNAL_HEIGHT)
 
-    def draw_view(self,target,camera,actors,state,moving,tick,riding_bike=False,enemies=(),survivors=()):
+    def draw_view(self,target,camera,actors,state,moving,tick,riding_bike=False,enemies=(),survivors=(), *,
+                  clear_view=False, windows=None):
         target.blit(self.ground,(0,0),camera)
         layers=[]
+        for key, (rect, solid, faded) in self.building_layers.items():
+            if camera.colliderect(rect):
+                points = ((round(state.player_x)-rect.x, round(state.player_y)-rect.y-h) for h in (6, 23, 44))
+                local = solid.get_rect()
+                occludes = state.player_y < rect.bottom and any(
+                    local.collidepoint(point) and solid.get_at(point).a > 140 for point in points
+                )
+                layers.append((rect.bottom,"building",(key, rect, faded if occludes else solid)))
         for x,y,image in self.trees:
             if camera.inflate(200,200).collidepoint(x,y): layers.append((y,"tree",(x,y,image)))
         for actor in actors:
@@ -495,10 +527,17 @@ class PaperWorld:
             if camera.inflate(160,160).collidepoint(enemy.position):
                 layers.append((enemy.position[1],"zombie",enemy))
         layers.append((state.player_y,"player",None))
-        for _,kind,value in sorted(layers,key=lambda v:v[0]):
+        for _,kind,value in sorted(layers, key=lambda layer: (clear_view and layer[1] not in ("tree","building"), layer[0])):
             if kind=="tree":
                 x,y,image=value
                 target.blit(image,(x-camera.x-image.get_width()/2,y-camera.y-image.get_height()+12))
+            elif kind=="building":
+                key, rect, image = value
+                target.blit(image,rect.move(-camera.x,-camera.y))
+                if windows and key in windows:
+                    sill, status = windows[key]
+                    point = pygame.Vector2(sill) - camera.topleft
+                    draw_wall_window(target, point-(13, 0), point+(13, 0), status)
             elif kind=="zombie":
                 self.characters.draw_zombie(target,pygame.Vector2(value.position)-pygame.Vector2(camera.topleft),value,tick)
             else:

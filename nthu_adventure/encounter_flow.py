@@ -92,17 +92,24 @@ class EncounterFlow:
             return
         result = self.apply(key, event, person, choice["operation"], choice.get("arg", ""))
         if result:
-            self.finish(event, result)
+            mission = state.event_progress.get("mission")
+            if result in ("route_marked", "route_verified"):
+                waypoint = state.event_progress["waypoint"]
+            elif mission and mission["key"] == key:
+                waypoint = mission["area"], mission["point"]
+            else:
+                waypoint = None
+            self.finish(event, result, waypoint)
 
     def result_key(self, event):
         specific = f"encounter.{event.event}.{event.outcome}"
         catalog = self.game.localizer.catalogs[self.game.localizer.language]
         return specific if "survival." + specific in catalog else "exp.result." + event.outcome
 
-    def finish(self, event, outcome):
+    def finish(self, event, outcome, waypoint):
         event.status, event.outcome = "resolved", outcome
         self.game.show(self.title(event), self.result_key(event),
-                       speaker=event.name(self.game.localizer.language), encounter=True)
+                       speaker=event.name(self.game.localizer.language), encounter=True, waypoint=waypoint)
 
     def set_pin(self, name):
         self.state.event_progress["waypoint"] = ("campus", self.pins[name])
@@ -159,8 +166,15 @@ class EncounterFlow:
         if not mission:
             return False
         person = state.actors.get(mission["actor"])
-        unavailable = (mission["kind"] in ("lawn", "rescue_bat", "rescue_detour", "care", "outdoor_escort")
-                       and (not person or person.status in ("turned", "gone")))
+        if mission["kind"] == "care":
+            if person and person.status == "bitten":
+                self.isolate(person, mission["actor"])
+                self.end_task(mission, "bite_settled")
+            else:
+                self.end_task(mission, "task_missed")
+            return True
+        unavailable = (mission["kind"] in ("lawn", "rescue_bat", "rescue_detour", "outdoor_escort")
+                       and (not person or person.status in ("turned", "gone") or person.choice == "abandoned"))
         if person and mission["kind"].startswith("rescue") and person.status == "bitten":
             unavailable = True
         expired = mission["until"] is not None and state.elapsed >= mission["until"]
@@ -181,6 +195,9 @@ class EncounterFlow:
         actor = state.actors.get(mission["actor"])
         if kind == "parcel":
             if key == "task_parcel_pickup":
+                if state.cure_carrier == "player":
+                    self.game.notify("event.drop_cure_box_first")
+                    return
                 state.event_progress.pop("parcel_drop", None)
                 state.event_progress["carrying_parcel"] = True
                 self.game.notify("exp.result.task_parcel")
@@ -194,12 +211,6 @@ class EncounterFlow:
             return
         elif kind == "right_list":
             outcome = "list_confirmed"
-        elif kind == "care":
-            actor.choice = "separate"
-            actor.status = "gone"
-            self.end_task(mission, "bite_settled")
-            self.set_pin("trail_residence")
-            return
         elif kind in ("lawn", "outdoor_escort"):
             if actor.status != "joined" or actor.area != state.area or distance(actor.position, state.position) > 110:
                 self.game.notify("event.wait_for_person")
@@ -226,11 +237,11 @@ class EncounterFlow:
     def apply(self, key, event, person, action, arg):
         state = self.state
         game = self.game
-        if action in ("recruit", "escort", "lawn_fast", "lawn_slow", "bite_keep", "bite_care"):
+        if action in ("recruit", "escort", "lawn_fast", "lawn_slow", "bite_keep"):
             if len(state.team) >= 2:
                 game.notify("event.team_full")
                 return None
-        if action in ("parcel", "list_walk", "list_check", "lawn_fast", "lawn_slow", "bite_care",
+        if action in ("parcel", "list_walk", "list_check", "lawn_fast", "lawn_slow",
                       "rescue_bat", "rescue_detour") or (action == "escort" and state.area == "campus"):
             if "mission" in state.event_progress:
                 game.notify("event.finish_existing_task")
@@ -246,6 +257,47 @@ class EncounterFlow:
                 return "exchange_water" if receive == "water" else "exchange_food"
             state.stamina = min(100, state.stamina + 35)
             return "rest_traded"
+        if action == "verify_route":
+            state.spend_time(MINUTE_SECONDS)
+            self.set_pin(arg)
+            state.exit_prepared = True
+            return "route_verified"
+        if action == "restore_lights":
+            if arg not in state.station_uses:
+                state.station_uses.append(arg)
+                game.sound("power")
+            return "lights_restored"
+        if action == "seal_door":
+            side, duration = arg.split(":")
+            door = state.area + ("/side" if side == "side" else "")
+            state.latched[door] = max(state.latched.get(door, 0), state.elapsed + int(duration))
+            return "barred"
+        if action == "open_room":
+            opened = state.open_rooms.setdefault(state.area, [])
+            if arg not in opened:
+                opened.append(arg)
+                game.sound("select")
+            return "room_opened"
+        if action == "sound_decoy":
+            room = game.rooms[state.area]
+            state.lure_area = state.area
+            state.lure_point = tuple(max((room.entry, room.story_point),
+                                         key=lambda point: distance(point, state.position)))
+            state.lure_until = state.elapsed + int(arg)
+            return "divert"
+        if action == "first_aid":
+            state.spend_time(6)
+            state.injury_until = state.stagger_until = 0
+            return "treated"
+        if action == "recover_need":
+            need, amount, seconds = arg.split(":")
+            state.spend_time(int(seconds))
+            setattr(state, need, min(100, getattr(state, need) + int(amount)))
+            return "fed" if need == "hunger" else "hydrated"
+        if action == "get_key":
+            state.spend_time(int(arg))
+            state.add_gear("key")
+            return "key_found"
         if action in ("mark", "mark_cost", "effort_mark", "work", "effort"):
             if action != "mark":
                 cost, arg = arg.split(":")
@@ -261,7 +313,7 @@ class EncounterFlow:
                 self.set_pin(arg)
                 return "route_marked"
             state.add_gear(arg)
-            return "work_water" if arg == "water" else "work_food"
+            return "work_" + arg
         if action == "shelter":
             state.spend_time(12)
             state.stamina = min(100, state.stamina + 50)
@@ -278,6 +330,9 @@ class EncounterFlow:
                                        self.pins["trail_residence"], limit=55)
             return "escort" if action == "escort" else "joined"
         if action == "parcel":
+            if state.cure_carrier == "player":
+                game.notify("event.drop_cure_box_first")
+                return None
             state.event_progress["carrying_parcel"] = True
             return self.begin_task(key, event, "parcel", state.area, game.slots.event_points[state.area][1])
         if action.startswith("list_"):
@@ -318,14 +373,24 @@ class EncounterFlow:
             return self.begin_task(key, event, action, state.area, person.position,
                                    limit=27 if action == "rescue_bat" else 32, guard=guard_id)
         if action.startswith("bite_"):
-            if action == "bite_leave":
+            if action == "bite_treat":
                 person.status = "gone"
-                return "bite_left"
-            person.status, person.choice = "bitten", "join"
+                return "bite_treated"
             person.infection = INFECTION_SECONDS
+            if action == "bite_reserve":
+                state.reserved_dose = True
+                person.status, person.choice = "bitten", "separate"
+                return "bite_reserved"
+            if action == "bite_leave":
+                person.status, person.choice = "bitten", "separate"
+                return "bite_left"
             if action == "bite_care":
-                # The nearby rest point is reachable during the short infection window.
-                return self.begin_task(key, event, "care", state.area, game.slots.rest_points[state.area],
-                                       limit=INFECTION_SECONDS)
+                self.isolate(person, event.actor_id)
+                return "bite_settled"
+            person.status, person.choice = "bitten", "join"
             return "bite_risk"
         return None
+
+    def isolate(self, person, actor_id):
+        person.status, person.choice = "quarantined", "separate"
+        self.state.isolated_residents.append(actor_id)

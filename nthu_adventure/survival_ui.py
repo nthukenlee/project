@@ -175,6 +175,12 @@ def icon(target, name, center, color, size=18):
         strokes(((0,-8),(8,6),(-8,6),(0,-8)),1)
         strokes(((0,-3),(0,0)),1)
         pygame.draw.circle(target,color,p(0,3),1)
+    elif name == "gate_watch":
+        strokes(((0,-8),(8,0),(0,8),(-8,0),(0,-8)),1)
+        pygame.draw.circle(target,color,p(0,0),2)
+    elif name == "gate_blocked":
+        strokes(((-5,-5),(5,5)))
+        strokes(((-5,5),(5,-5)))
 
 
 class InterfaceArt:

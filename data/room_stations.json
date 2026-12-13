@@ -1,0 +1,257 @@
+{
+  "auditorium": {
+    "auditorium_aisle": {
+      "point": [635, 201],
+      "effect": "power"
+    }
+  },
+  "museum": {
+    "lee_energy": {
+      "point": [836, 255],
+      "effect": "power"
+    }
+  },
+  "natural_science": {
+    "life1_wait": {
+      "point": [804, 401],
+      "effect": "rest"
+    }
+  },
+  "life_science_2": {
+    "life2_water": {
+      "point": [900, 403],
+      "effect": "refill"
+    }
+  },
+  "biomedical": {
+    "bmes_lecture": {
+      "point": [925, 215],
+      "effect": "power"
+    }
+  },
+  "south_lab": {
+    "south_lab_lobby": {
+      "point": [853, 402],
+      "effect": "power"
+    }
+  },
+  "tsmc_hall": {
+    "tsmc_lectern": {
+      "point": [854, 192],
+      "effect": "power"
+    }
+  },
+  "chemical_engineering": {
+    "che_passage": {
+      "point": [775, 480],
+      "effect": "power"
+    }
+  },
+  "clinic": {
+    "clinic_observation": {
+      "point": [883, 318],
+      "effect": "rest"
+    }
+  },
+  "old_incubator": {
+    "inc_meeting": {
+      "point": [838, 317],
+      "effect": "rest"
+    }
+  },
+  "mechanical_chemistry": {
+    "chem2_corridor": {
+      "point": [910, 481],
+      "effect": "power"
+    }
+  },
+  "materials_tech": {
+    "mt_foyer": {
+      "point": [868, 410],
+      "effect": "power"
+    }
+  },
+  "materials_lab": {
+    "ml_reading": {
+      "point": [632, 475],
+      "effect": "rest"
+    }
+  },
+  "faculty_housing": {
+    "guest_bench": {
+      "point": [855, 458],
+      "effect": "rest"
+    }
+  },
+  "alloy_lab": {
+    "alloy_access": {
+      "point": [872, 415],
+      "effect": "power"
+    }
+  },
+  "delta_hall": {
+    "delta_av": {
+      "point": [563, 207],
+      "effect": "power"
+    }
+  },
+  "education": {
+    "education_court": {
+      "point": [512, 461],
+      "effect": "rest"
+    }
+  },
+  "main_library": {
+    "library_reader": {
+      "point": [980, 445],
+      "effect": "power"
+    }
+  },
+  "xin_hall": {
+    "xin_dispenser": {
+      "point": [665, 226],
+      "effect": "refill"
+    },
+    "xin_sofa": {
+      "point": [927, 398],
+      "effect": "rest"
+    }
+  },
+  "general_2": {
+    "gen2_lamps": {
+      "point": [726, 438],
+      "effect": "power"
+    }
+  },
+  "general_3": {
+    "gen3_lectern": {
+      "point": [803, 175],
+      "effect": "power"
+    }
+  },
+  "general_4": {
+    "gen4_food": {
+      "point": [468, 379],
+      "effect": "gear",
+      "value": "food"
+    }
+  },
+  "engineering_1": {
+    "eng1_workbench": {
+      "point": [891, 423],
+      "effect": "gear",
+      "value": "water"
+    },
+    "eng1_door": {
+      "point": [1031, 491],
+      "effect": "latch",
+      "value": "side"
+    }
+  },
+  "physics": {
+    "phys_controls": {
+      "point": [648, 225],
+      "effect": "power"
+    },
+    "phys_case": {
+      "point": [321, 435],
+      "effect": "gear",
+      "value": "water"
+    }
+  },
+  "chemistry": {
+    "chem_entry": {
+      "point": [995, 484],
+      "effect": "latch",
+      "value": "side"
+    }
+  },
+  "gym": {
+    "gym_equipment": {
+      "point": [1039, 183],
+      "effect": "gear",
+      "value": "water"
+    },
+    "gym_bench": {
+      "point": [507, 525],
+      "effect": "rest"
+    }
+  },
+  "dining_hall": {
+    "dining_counter": {
+      "point": [679, 267],
+      "effect": "gear",
+      "value": "food"
+    },
+    "dining_sink": {
+      "point": [1058, 282],
+      "effect": "refill"
+    }
+  },
+  "ren_hall": {
+    "ren_common": {
+      "point": [659, 509],
+      "effect": "rest"
+    }
+  },
+  "shi_hall": {
+    "shi_water": {
+      "point": [712, 217],
+      "effect": "refill"
+    },
+    "shi_shared": {
+      "point": [687, 452],
+      "effect": "rest"
+    }
+  },
+  "li_hall": {
+    "li_shelf": {
+      "point": [649, 491],
+      "effect": "gear",
+      "value": "food"
+    }
+  },
+  "yi_hall": {
+    "yi_entry": {
+      "point": [330, 479],
+      "effect": "latch"
+    }
+  },
+  "admin_hall": {
+    "admin_desk": {
+      "point": [571, 329],
+      "effect": "gear",
+      "value": "water"
+    }
+  },
+  "engineering_2": {
+    "eng3_status": {
+      "point": [574, 242],
+      "effect": "power"
+    },
+    "eng3_side": {
+      "point": [1014, 506],
+      "effect": "latch",
+      "value": "side"
+    }
+  },
+  "computer_science": {
+    "cs_sofa": {
+      "point": [893, 401],
+      "effect": "rest"
+    }
+  },
+  "student_center": {
+    "shuimu_counter": {
+      "point": [382, 285],
+      "effect": "gear",
+      "value": "food"
+    }
+  },
+  "humanities_building": {
+    "hss_print": {
+      "point": [986, 503],
+      "effect": "power"
+    }
+  }
+}

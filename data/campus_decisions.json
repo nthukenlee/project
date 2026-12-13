@@ -1,5 +1,50 @@
 {
   "rooms": {
+    "auditorium": [
+      "hall_aisle_staff"
+    ],
+    "museum": [
+      "green_lobby_detour"
+    ],
+    "natural_science": [
+      "life1_corridor_out"
+    ],
+    "life_science_2": [
+      "life2_queue_bottle"
+    ],
+    "biomedical": [
+      "bmes_checkin_list"
+    ],
+    "south_lab": [
+      "south_lab_passage_help"
+    ],
+    "tsmc_hall": [
+      "tsmc_foyer_group"
+    ],
+    "chemical_engineering": [
+      "che_exit_clear"
+    ],
+    "clinic": [
+      "clinic_wait_observe"
+    ],
+    "old_incubator": [
+      "inc_meeting_key"
+    ],
+    "mechanical_chemistry": [
+      "chem2_aide_evac"
+    ],
+    "materials_tech": [
+      "mt_aisle_report"
+    ],
+    "materials_lab": [
+      "ml_shared_table"
+    ],
+    "faculty_housing": [
+      "guest_lobby_wait"
+    ],
+    "alloy_lab": [
+      "alloy_public_path"
+    ],
     "education": [
       "attendance",
       "chair_path"
@@ -9,11 +54,11 @@
       "return_lane"
     ],
     "xin_hall": [
-      "hidden_bite",
-      "roster_help"
+      "hidden_bite"
     ],
     "general_2": [
-      "classroom_route"
+      "classroom_route",
+      "classroom_roll_call"
     ],
     "general_3": [
       "rearranged_desks"
@@ -23,7 +68,8 @@
       "window_manifest"
     ],
     "engineering_1": [
-      "open_locker"
+      "open_locker",
+      "lab_runner"
     ],
     "physics": [
       "marked_cases"
@@ -39,7 +85,8 @@
       "cold_counter"
     ],
     "ren_hall": [
-      "shifts"
+      "shifts",
+      "roster_help"
     ],
     "shi_hall": [
       "bottles_bin"
@@ -60,10 +107,15 @@
       "index_cards"
     ],
     "student_center": [
-      "stalls_cleanup"
+      "stalls_cleanup",
+      "shopkeeper_exit"
     ],
     "humanities_building": [
       "exhibit_record"
+    ],
+    "delta_hall": [
+      "delta_back_row",
+      "delta_demo_timer"
     ]
   },
   "outdoor": {
@@ -133,6 +185,314 @@
     ]
   },
   "events": {
+    "delta_demo_timer": {
+      "roles": [
+        "student",
+        "aide",
+        "graduate"
+      ],
+      "activity": "sound_decoy",
+      "choices": {
+        "1": {
+          "operation": "sound_decoy",
+          "arg": "27"
+        },
+        "2": {
+          "operation": "open_room",
+          "arg": "room.delta_108"
+        }
+      }
+    },
+    "delta_back_row": {
+      "roles": [
+        "student",
+        "aide",
+        "graduate"
+      ],
+      "activity": "open_room",
+      "choices": {
+        "1": {
+          "operation": "open_room",
+          "arg": "room.delta_105"
+        },
+        "2": {
+          "operation": "restore_lights",
+          "arg": "delta_av"
+        }
+      }
+    },
+    "hall_aisle_staff": {
+      "activity": "restore_lights",
+      "roles": [
+        "worker",
+        "aide"
+      ],
+      "choices": {
+        "1": {
+          "operation": "restore_lights",
+          "arg": "auditorium_aisle"
+        },
+        "2": {
+          "operation": "sound_decoy",
+          "arg": "24"
+        }
+      }
+    },
+    "green_lobby_detour": {
+      "activity": "restore_lights",
+      "roles": [
+        "graduate",
+        "guide"
+      ],
+      "choices": {
+        "1": {
+          "operation": "restore_lights",
+          "arg": "lee_energy"
+        },
+        "2": {
+          "operation": "escort"
+        }
+      }
+    },
+    "life1_corridor_out": {
+      "activity": "open_room",
+      "roles": [
+        "student",
+        "aide"
+      ],
+      "choices": {
+        "1": {
+          "operation": "open_room",
+          "arg": "room.floor_natural_science_0"
+        },
+        "2": {
+          "operation": "shelter"
+        }
+      }
+    },
+    "life2_queue_bottle": {
+      "activity": "recover_need",
+      "roles": [
+        "aide",
+        "reader"
+      ],
+      "choices": {
+        "1": {
+          "operation": "recover_need",
+          "arg": "thirst:50:3"
+        },
+        "2": {
+          "operation": "work",
+          "arg": "5:water"
+        }
+      }
+    },
+    "bmes_checkin_list": {
+      "activity": "open_room",
+      "roles": [
+        "student",
+        "aide"
+      ],
+      "choices": {
+        "1": {
+          "operation": "open_room",
+          "arg": "room.floor_biomedical_2"
+        },
+        "2": {
+          "operation": "seal_door",
+          "arg": "main:45"
+        }
+      }
+    },
+    "south_lab_passage_help": {
+      "activity": "effort",
+      "roles": [
+        "graduate",
+        "worker"
+      ],
+      "choices": {
+        "1": {
+          "operation": "effort",
+          "arg": "15:bat"
+        },
+        "2": {
+          "operation": "sound_decoy",
+          "arg": "22"
+        }
+      }
+    },
+    "tsmc_foyer_group": {
+      "activity": "restore_lights",
+      "roles": [
+        "worker",
+        "student"
+      ],
+      "choices": {
+        "1": {
+          "operation": "restore_lights",
+          "arg": "tsmc_lectern"
+        },
+        "2": {
+          "operation": "recruit"
+        }
+      }
+    },
+    "che_exit_clear": {
+      "activity": "get_key",
+      "roles": [
+        "aide",
+        "worker"
+      ],
+      "choices": {
+        "1": {
+          "operation": "get_key",
+          "arg": "10"
+        },
+        "2": {
+          "operation": "seal_door",
+          "arg": "main:50"
+        }
+      }
+    },
+    "clinic_wait_observe": {
+      "activity": "first_aid",
+      "roles": [
+        "aide",
+        "caretaker"
+      ],
+      "choices": {
+        "1": {
+          "operation": "first_aid"
+        },
+        "2": {
+          "operation": "shelter"
+        }
+      }
+    },
+    "inc_meeting_key": {
+      "activity": "open_room",
+      "roles": [
+        "worker",
+        "graduate"
+      ],
+      "choices": {
+        "1": {
+          "operation": "open_room",
+          "arg": "room.floor_old_incubator_1"
+        },
+        "2": {
+          "operation": "recover_need",
+          "arg": "thirst:38:4"
+        }
+      }
+    },
+    "chem2_aide_evac": {
+      "activity": "get_key",
+      "roles": [
+        "aide",
+        "student"
+      ],
+      "choices": {
+        "1": {
+          "operation": "get_key",
+          "arg": "7"
+        },
+        "2": {
+          "operation": "sound_decoy",
+          "arg": "21"
+        }
+      }
+    },
+    "mt_aisle_report": {
+      "activity": "open_room",
+      "roles": [
+        "graduate",
+        "aide"
+      ],
+      "choices": {
+        "1": {
+          "operation": "open_room",
+          "arg": "room.floor_materials_tech_0"
+        },
+        "2": {
+          "operation": "restore_lights",
+          "arg": "mt_foyer"
+        }
+      }
+    },
+    "ml_shared_table": {
+      "activity": "recover_need",
+      "roles": [
+        "student",
+        "reader"
+      ],
+      "choices": {
+        "1": {
+          "operation": "recover_need",
+          "arg": "hunger:32:5"
+        },
+        "2": {
+          "operation": "escort"
+        }
+      }
+    },
+    "guest_lobby_wait": {
+      "activity": "open_room",
+      "roles": [
+        "caretaker",
+        "worker"
+      ],
+      "choices": {
+        "1": {
+          "operation": "open_room",
+          "arg": "room.guest_room_a"
+        },
+        "2": {
+          "operation": "shelter"
+        }
+      }
+    },
+    "alloy_public_path": {
+      "activity": "restore_lights",
+      "roles": [
+        "graduate",
+        "worker"
+      ],
+      "choices": {
+        "1": {
+          "operation": "restore_lights",
+          "arg": "alloy_access"
+        },
+        "2": {
+          "operation": "sound_decoy",
+          "arg": "19"
+        }
+      }
+    },
+    "classroom_roll_call": {
+      "activity": "verify_route",
+      "roles": ["student", "aide", "graduate"],
+      "choices": {
+        "1": {"operation": "verify_route", "arg": "trail_clock"},
+        "2": {"operation": "evacuate", "arg": "12"}
+      }
+    },
+    "lab_runner": {
+      "activity": "recruit",
+      "roles": ["worker", "graduate", "stranded"],
+      "choices": {
+        "1": {"operation": "recruit"},
+        "2": {"operation": "shelter"}
+      }
+    },
+    "shopkeeper_exit": {
+      "activity": "evacuate",
+      "roles": ["worker", "caretaker", "resident"],
+      "choices": {
+        "1": {"operation": "evacuate", "arg": "14"},
+        "2": {"operation": "escort"}
+      }
+    },
     "attendance": {
       "activity": "mark",
       "roles": [
@@ -181,16 +541,16 @@
         "reader",
         "student"
       ],
-      "after": "18:08",
+      "after": "17:47",
       "choices": {
         "1": {
-          "operation": "bite_leave"
+          "operation": "bite_reserve"
         },
         "2": {
           "operation": "bite_care"
         },
         "3": {
-          "operation": "bite_keep"
+          "operation": "bite_treat"
         }
       }
     },
@@ -237,7 +597,7 @@
       }
     },
     "parcel_shift": {
-      "activity": "trade",
+      "activity": "parcel",
       "roles": [
         "student",
         "worker",
@@ -336,7 +696,7 @@
       }
     },
     "cold_counter": {
-      "activity": "trade",
+      "activity": "recover_need",
       "roles": [
         "student",
         "worker",
@@ -347,12 +707,12 @@
       ],
       "choices": {
         "1": {
-          "operation": "trade",
-          "arg": "water:food"
+          "operation": "recover_need",
+          "arg": "hunger:55:8"
         },
         "2": {
-          "operation": "work",
-          "arg": "17:food"
+          "operation": "recover_need",
+          "arg": "thirst:52:3"
         }
       }
     },
@@ -458,7 +818,7 @@
       }
     },
     "stuck_trolley": {
-      "activity": "shelter",
+      "activity": "seal_door",
       "roles": [
         "student",
         "worker",
@@ -469,11 +829,12 @@
       ],
       "choices": {
         "1": {
-          "operation": "shelter"
+          "operation": "seal_door",
+          "arg": "side:55"
         },
         "2": {
-          "operation": "work",
-          "arg": "8:water"
+          "operation": "get_key",
+          "arg": "8"
         }
       }
     },

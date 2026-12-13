@@ -1,15 +1,25 @@
-"""Three independently drawn, walkable interiors based on NTHU public references."""
+"""Walkable campus interiors based on public NTHU references."""
 from dataclasses import dataclass
+import json
 import math
 from random import Random
 
 import pygame
+
+from .constants import DATA_DIR
 
 
 @dataclass(frozen=True)
 class Fixture:
     key: str
     point: tuple
+
+
+@dataclass(frozen=True)
+class RoomSection:
+    label: str
+    bounds: pygame.Rect
+    approach: tuple
 
 
 class Room:
@@ -24,8 +34,10 @@ class Room:
         self.floor = pygame.mask.from_surface(floor_image)
         self.shapes = []
         self.storage = []
+        self.volumes = []
         self.fixtures = (Fixture("exit", entry), *(Fixture(*item) for item in fixtures))
         self.labels = labels
+        self.sections = {}
 
     def hit(self, rect):
         if not self.surface.get_rect().contains(rect):
@@ -57,9 +69,10 @@ class Room:
         self.floor.to_surface(surface=self.surface, setsurface=layer, unsetcolor=None)
         self.surface.set_clip((0, 0, 1280, 617))
 
-    def wall(self, rect, color=(116, 115, 105)):
+    def wall(self, rect, color=(116, 115, 105), *, finish="wall"):
         rect = pygame.Rect(rect)
         self.shapes.append(rect)
+        self.volumes.append((rect, color, finish))
         pygame.draw.rect(self.surface, (58, 61, 58), rect.move(3, 6))
         pygame.draw.rect(self.surface, color, rect)
         pygame.draw.line(self.surface, tuple(c+32 for c in color), rect.topleft, rect.topright, 3)
@@ -69,6 +82,7 @@ class Room:
         x, y, w, h = rect = pygame.Rect(rect)
         if collision:
             self.shapes.append(rect.inflate(-2, -2))
+            self.volumes.append((rect, color, kind))
             if kind in ("desk", "books", "table") and rect.width >= 48:
                 container = "shelf" if kind == "books" else "drawer" if kind == "desk" else "cabinet"
                 self.storage.append((rect, container))
@@ -118,7 +132,7 @@ class Room:
 def education():
     outer = [(151, 103), (1121, 103), (1121, 606), (151, 606)]
     room = Room("education", outer, (176, 394), [
-        ("class_notice", (533, 283)), ("exhibit", (705, 295)),
+        ("exhibit", (705, 295)),
     ], [("room.court", (551, 483)), ("room.115", (478, 308)), ("room.113", (721, 202))])
     room.paint_floor((179, 172, 149), 10)
     room.wall((151, 103, 970, 14))
@@ -170,7 +184,6 @@ def education():
     pygame.draw.rect(room.surface, (140, 109, 74), (686, 181, 83, 15))
     for x in (690, 715, 741):
         pygame.draw.rect(room.surface, (217, 213, 191), (x, 184, 15, 7))
-    pygame.draw.rect(room.surface, (232, 214, 165), (525, 281, 21, 22))
     room.plant(201, 498)
     room.plant(794, 475)
     for x in (388, 559, 726):
@@ -233,7 +246,7 @@ def library():
 def xin():
     outer = [(247, 275), (559, 275), (559, 147), (1106, 147), (1106, 595), (247, 595)]
     room = Room("xin_hall", outer, (276, 531), [
-        ("common_radio", (965, 240)), ("lounge", (758, 265)), ("board", (396, 445)),
+        ("common_radio", (965, 240)), ("lounge", (758, 265)),
     ], [("room.hallway", (390, 533)), ("room.lounge", (838, 484))])
     room.paint_floor((162, 137, 107), 12, wood=True)
     pygame.draw.rect(room.surface, (154, 151, 131), (249, 276, 308, 317))
@@ -284,13 +297,79 @@ def xin():
     return room.finish()
 
 
+def delta():
+    outline = [(163,93),(1117,93),(1117,591),(163,591)]
+    room = Room("delta_hall", outline, (640,563),
+                [("side_exit",(183,487))], [
+        ("room.delta_atrium",(633,355)), ("room.delta_lift",(931,558)),
+        *((f"room.delta_{number}", point) for number, point in zip(range(102,110),
+          ((265,427),(265,309),(265,190),(458,137),(638,137),(818,137),(1012,254),(1012,378)), strict=True)),
+    ])
+    room.event_point = (425,477)
+    room.paint_floor((170,175,163), 8)
+    stone = (135,149,148)
+    shell = (
+        (163,93,954,13), (1104,106,13,485),
+        (163,106,13,368), (163,516,13,75),
+        (176,577,412,14), (691,577,413,14),
+    )
+    for index, wall in enumerate(shell):
+        room.wall(wall, stone, finish="glass" if index in (0, 2, 4, 5) else "wall")
+    # The floor plan wraps three teaching wings around an open atrium and loop.
+    for x in (346, 521, 697, 878):
+        room.wall((x,106,13,105), stone)
+    for x,w in ((176,76),(302,68),(421,122),(594,125),(770,133),(954,150)):
+        room.wall((x,211,w,12), stone)
+    room.wall((306,239,49,12), stone)
+    room.wall((176,347,179,12), stone)
+    for y,h in ((245,20),(309,73),(424,35)):
+        room.wall((343,y,12,h), stone)
+    for y in (223,339,465):
+        room.wall((930,y,174,12), stone)
+    for y,h in ((235,37),(322,68),(438,27)):
+        room.wall((930,y,12,h), stone)
+    for x in (420,596,772):
+        room.door_trim(x-25,209)
+    for y in (278,396):
+        pygame.draw.line(room.surface,(91,126,111),(343,y),(355,y),4)
+    pygame.draw.rect(room.surface,(118,142,130),(489,284,306,133),border_radius=10)
+    pygame.draw.rect(room.surface,(193,192,156),(496,291,292,119),2,border_radius=8)
+    for x in range(518,788,27):
+        pygame.draw.line(room.surface,(136,156,133),(x,300),(x,400))
+    for x,y in ((515,312),(768,315),(520,393),(770,392)):
+        room.plant(x,y)
+    for x in (552,673):
+        room.fixture((x,303,68,14),(142,111,76),"sofa")
+        room.fixture((x,386,68,14),(142,111,76),"sofa")
+    for x in (378,554,732):
+        room.fixture((x,157,108,15),(84,115,111),"desk")
+        room.fixture((x,183,108,14),(140,112,80))
+    for y in (258,316,359,431):
+        room.fixture((198,y,108,16),(137,112,83),"desk")
+    for y in (277,315,400,439):
+        room.fixture((968,y,111,15),(137,112,83),"desk")
+    room.fixture((230,529,85,28),(122,130,112),"books")
+    room.fixture((380,530,113,25),(107,130,122),"desk")
+    room.fixture((791,485,78,25),(107,130,122),"desk")
+    for x,y,w in ((204,144,76),(984,119,83),(803,439,69)):
+        pygame.draw.rect(room.surface,(100,122,122),(x,y,w,29))
+        for i in range(1,7):
+            pygame.draw.line(room.surface,(170,178,163),(x+i*w//7,y),(x+i*w//7,y+29))
+    room.wall((905,510,62,23),(102,128,133))
+    room.wall((988,510,91,13),stone)
+    room.fixture((1011,539,69,17),(111,137,132),"desk")
+    room.door_trim(641,573)
+    return room.finish()
+
+
 def create_rooms():
+    from .additional_interiors import additional_interiors
     from .public_interiors import public_interiors
 
     originals = education(), library(), xin()
     for room, point in zip(originals, ((632,487),(557,489),(818,455)), strict=True):
         room.event_point = point
-    rooms = {room.key: room for room in (*originals, *public_interiors())}
+    rooms = {room.key: room for room in (*originals, *public_interiors(), delta())}
     anchors = {
         "education": (745, 473), "main_library": (763, 485), "xin_hall": (769, 397),
         "general_2": (687, 466), "general_3": (726, 483), "general_4": (842, 468),
@@ -299,7 +378,13 @@ def create_rooms():
         "shi_hall": (757, 302), "li_hall": (737, 496), "yi_hall": (719, 446),
         "admin_hall": (672, 508), "engineering_2": (634, 528), "computer_science": (733, 438),
         "student_center": (607, 473), "humanities_building": (739, 487),
+        "delta_hall": (703, 481),
     }
     for key, room in rooms.items():
         room.story_point = anchors[key]
+    rooms.update((room.key,room) for room in additional_interiors())
+    sections = json.loads((DATA_DIR / "room_sections.json").read_text(encoding="utf-8"))
+    for area, entries in sections.items():
+        for label, bounds, approach in entries:
+            rooms[area].sections[label] = RoomSection(label, pygame.Rect(bounds), tuple(approach))
     return rooms

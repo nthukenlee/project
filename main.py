@@ -24,7 +24,7 @@ def main():
         game.localizer.set_language(language)
         game.run_state.area = "campus"
         game.run_state.position = game.slots.start
-        for scene in ("title", "profile", "intro", "incident", "map", "journal", "event_log", "pause", "settings"):
+        for scene in ("title", "profile", "tutorial", "intro", "incident", "map", "journal", "clue_log", "event_log", "pause", "settings"):
             game.scene = scene
             game.draw((0, 0))
             game.present()

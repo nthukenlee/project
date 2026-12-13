@@ -750,7 +750,11 @@
       "rect": [66, 52, 10, 7],
       "label": "landmark.delta_hall",
       "color": "purple",
-      "style": "modern"
+      "style": "modern",
+      "access": [
+        [75, 59.8],
+        [78, 59.8]
+      ]
     },
     {
       "id": "natural_science",
