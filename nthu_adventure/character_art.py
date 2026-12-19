@@ -30,7 +30,7 @@ def curve(points):
     return output
 
 
-def figure(facing, frame, appearance):
+def figure(facing, frame, appearance, *, crouching=False):
     canvas = pygame.Surface((150, 226), pygame.SRCALPHA)
     woman = bool(appearance.get("gender", 0))
     skin = SKIN[appearance.get("skin", 1)]
@@ -45,6 +45,10 @@ def figure(facing, frame, appearance):
     lean = 1 if side and frame else 0
 
     def point(x, y):
+        if crouching and y <= 141:
+            forward = max(0, 14 - max(0, y - 48) * .15) if side else 0
+            drop = 49 - max(0, y - 72) * .16 - abs(step) * .2
+            return round(75 + x + forward), round(y + drop)
         return 75 + x + lean, y
 
     def polygon(color, points, *, smooth=False, edge=True):
@@ -73,9 +77,19 @@ def figure(facing, frame, appearance):
         x = i * (8 if side else 12)
         foot_y = 213 - (max(0, i * step) // 2 if not side else abs(step) // 4)
         trousers = (55, 61, 65) if woman else (51, 60, 67)
-        polygon(shade(trousers, 5*i), ((x-8,137),(x+8,137),(x+6+reach,foot_y-4),
-                                     (x-6+reach,foot_y-5)), smooth=False)
-        line(shade(trousers,19), ((x-2,152),(x-1+reach//2,178),(x-2+reach,foot_y-8)))
+        if crouching:
+            reach = i * 4 + reach
+            knee_x = x + (18 if side else i*9) + reach//3
+            knee_y = 191 - max(0, i*step)//2
+            ankle_x = x + reach
+            polygon(shade(trousers, 5*i), ((x-8,169),(x+8,169),(knee_x+8,knee_y-5),
+                                         (knee_x+7,knee_y+4),(ankle_x+6,foot_y-4),
+                                         (ankle_x-6,foot_y-5),(knee_x-8,knee_y+1)))
+            line(shade(trousers,19), ((x,177),(knee_x,knee_y-2),(ankle_x,foot_y-7)))
+        else:
+            polygon(shade(trousers, 5*i), ((x-8,137),(x+8,137),(x+6+reach,foot_y-4),
+                                         (x-6+reach,foot_y-5)))
+            line(shade(trousers,19), ((x-2,152),(x-1+reach//2,178),(x-2+reach,foot_y-8)))
         polygon((78, 79, 73), ((x-8+reach,foot_y-6),(x+3+reach,foot_y-6),
                               (x+10+reach,foot_y),(x+11+reach,foot_y+4),(x-9+reach,foot_y+4)), smooth=True)
         line((182,173,148), ((x-7+reach,foot_y+2),(x+9+reach,foot_y+2)))
@@ -85,6 +99,9 @@ def figure(facing, frame, appearance):
         swing = i * step
         hand_x = upper + i * (3 if not side else 1) + (swing if side else 0)
         hand_y = 138 - abs(swing)//3
+        if crouching:
+            hand_x += 12 if side else i * 4
+            hand_y -= 8
         polygon(shade(coat,-10 if i > 0 else 5),
                 ((upper-i*7,75),(upper+i*4,77),(hand_x+i*5,117),
                  (hand_x+i*4,hand_y-5),(hand_x-i*5,hand_y-6),(upper-i*7,97)), smooth=True)

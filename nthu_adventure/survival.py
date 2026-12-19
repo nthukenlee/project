@@ -15,34 +15,74 @@ import pygame
 from pygame import Vector2
 
 from .constants import APP_FOLDER, WORLD_HEIGHT, WORLD_WIDTH
-from .content import BUILDINGS, ROADS, WALKWAYS, SPAWN_TILE, tile_center
+from .content import BUILDINGS, CONSTRUCTION_SITES, ROADS, SPAWN_TILE, STAGE_HOST_TILE, WALKWAYS, tile_center
 from .expedition import (
-    DARK_MINUTE, ENEMY_SPEED, MAIN_STEPS, MINUTE_SECONDS, OUTBREAK_SITES, OUTDOOR_CLUES, ROOM_EVENTS,
+    ENEMY_SPEED, MAIN_STEPS, MINUTE_SECONDS, NAMES, OUTBREAK_SITES, OUTDOOR_CLUES, ROOM_EVENTS,
     SIGNAL_MINUTE, START_MINUTE, STOP_MINUTE, STORY_STEPS, Encounter, choose_events, main_route,
     outbreak_site, valid_route,
 )
 
 ENDING = "last_name"
+EVACUATION_ENDING = "evacuation"
+STOCK_ENDING = "cure_stock"
+COMPANION_ENDING = "cure_companion"
+PATIENT_ZERO_ENDING = "patient_zero"
+WARD_ENDING = "ward_rescue"
+WARD_STOCK_ENDING = "ward_and_stock"
+BREACH_ENDING = "ward_breach"
+PATIENT_ZERO_CHANCE = 4
 STORY_ROOMS = ("education", "main_library", "xin_hall")
 LOCATIONS = tuple(ROOM_EVENTS)
 CAMPUS_BUILDINGS = {b["id"]: b for b in BUILDINGS}
-GEAR = ("food", "water", "bat", "lamp", "cell", "bike")
+GEAR = ("food", "water", "bat", "key", "bike", "knife", "bandage")
+BAT_DURABILITY = 8
+WEAPON_STATS = {"bat": (82, 22, 2), "knife": (47, 11, 1)}
+CROUCH_SPEED = 77
+HEAVY_KNIFE = (50, 25, 3)
+OLD_GEAR = ("food", "water", "bat", "lamp", "cell", "bike")
 LEGACY_EVIDENCE = ("evacuation", "recording", "playback", "dispatch")
 OBSERVATIONS = ("storm", "lawn", "exhibit", *STORY_STEPS)
 STYLE_LIMITS = {"skin": 4, "hair_style": 4, "hair_color": 5, "shirt": 6, "gender": 2}
 APPEARANCE = {"skin": 1, "hair_style": 0, "hair_color": 0, "shirt": 0, "gender": 0}
 FACING = {"up": (0, -1), "right": (1, 0), "down": (0, 1), "left": (-1, 0)}
 KINDS = {
-    "wanderer": (66, 162, .55, (171, 134, 93)),
     "hunter": (110, 210, .47, (213, 102, 71)),
-    "caller": (74, 195, .68, (200, 164, 95)),
-    "mimic": (91, 150, .76, (153, 157, 196)),
-    "armored": (55, 125, .92, (124, 166, 161)),
-    "crawler": (117, 125, .60, (179, 147, 185)),
-    "brute": (56, 152, 1.05, (202, 146, 110)),
+    "hidden": (98, 145, .62, (167, 166, 127)),
+    "stalker": (91, 215, .65, (156, 149, 191)),
+    "thrower": (68, 240, .76, (212, 157, 94)),
 }
-MUTATIONS = ("crawler", "brute")
+MUTATIONS = ("stalker", "hidden")
+SPREAD_DELAY = 20
+MUTATION_DELAY = 78
+LEGACY_INFECTED = {"wanderer": "hunter", "caller": "thrower", "mimic": "hidden",
+                   "armored": "stalker", "crawler": "hidden", "brute": "thrower"}
+INFECTION_SECONDS = 5.5
 DIRECTIONS = ((1, 0), (0, 1), (-1, 0), (0, -1))
+
+@dataclass(frozen=True)
+class WeatherEffects:
+    movement: float = 1
+    sprint_cost: float = 1
+    sprint_thirst: float = 1
+    sighting_range: float = 1
+    infected_vision: float = 1
+    noise_range: float = 1
+    infected_movement: float = 1
+
+
+WEATHER_EFFECTS = {
+    "clear": WeatherEffects(sprint_thirst=1.28, sighting_range=1.15),
+    "cloud": WeatherEffects(sprint_cost=.85, sighting_range=.9),
+    "rain": WeatherEffects(movement=.90, sighting_range=.9, noise_range=.70, infected_movement=.96),
+    "storm": WeatherEffects(movement=.80, sighting_range=.72, infected_vision=.86, noise_range=.48,
+                            infected_movement=.92),
+    "fog": WeatherEffects(sighting_range=.63, infected_vision=.70),
+    "snow": WeatherEffects(movement=.86, sighting_range=.78, infected_vision=.80,
+                           noise_range=.74, infected_movement=.87),
+}
+WEATHER_WEIGHTS = {"clear": 3, "cloud": 4, "rain": 3, "storm": 2, "fog": 2, "snow": 1}
+RAIN_WEATHER = ("rain", "storm")
+INDOOR_WEATHER = WeatherEffects()
 
 
 @dataclass
@@ -53,6 +93,7 @@ class Profile:
     scares: bool = True
     name: str = ""
     appearance: dict = field(default_factory=lambda: APPEARANCE.copy())
+    tutorial_seen: bool = False
 
     def __post_init__(self):
         self.appearance = {
@@ -85,8 +126,34 @@ class Actor:
     spawn_delay: float = 0
     entry_delay: float = 0
     stride: float = 0
+    stunned: float = 0
+    carried_key: bool = False
+    concealed: bool = False
+    reveal: float = 0
+    throw_target: tuple = ()
+    guard_door: str = ""
+    follow_stall: float = 0
+    betrayal_checked: bool = False
+    bait_until: float = 0
+    injury_until: float = 0
+    weapon_damage: int = 0
+    max_hp: float = 0
+    hp: float = -1
+    slow: float = 0
+    marked: float = 0
+    elite: bool = False
+    hit_until: float = 0
+    entry_gate: str = ""
+    flee_from: tuple = ()
+    flee_until: float = 0
+    walk_to: tuple = ()
+    walk_leg: int = 0
+    walk_retry: float = 0
 
     def __post_init__(self):
+        if self.infected and not self.max_hp:
+            self.max_hp={"stalker":100,"thrower":60,"hidden":64}.get(self.kind,76)*(1.7 if self.elite else 1)
+            self.hp=max(1,self.max_hp-19*self.weapon_damage)
         if not self.home:
             self.home = self.position
 
@@ -106,6 +173,17 @@ class Cache:
 
 
 @dataclass
+class Projectile:
+    area: str
+    position: tuple
+    velocity: tuple
+    contaminated: bool
+    injury_roll: float
+    infection_roll: float
+    remaining: float = .85
+
+
+@dataclass
 class Run:
     seed: int
     position: tuple
@@ -115,11 +193,29 @@ class Run:
     intro: bool = True
     observations: list = field(default_factory=list)
     pack: dict = field(default_factory=lambda: dict.fromkeys(GEAR, 0))
+    bat_uses: int = BAT_DURABILITY
     hunger: float = 100
     thirst: float = 100
-    battery: float = 0
-    lamp_on: bool = False
     riding: bool = False
+    stamina: float = 100
+    exhausted: bool = False
+    injury_until: float = 0
+    stagger_until: float = 0
+    infection_until: float = 0
+    infection_cause: str = "bite"
+    patient_zero: bool = False
+    immunity_seen: bool = False
+    projectiles: list[Projectile] = field(default_factory=list)
+    throws: int = 0
+    locked: list[str] = field(default_factory=list)
+    access_ready: bool = False
+    event_progress: dict = field(default_factory=dict)
+    station_uses: list[str] = field(default_factory=list)
+    open_rooms: dict[str, list[str]] = field(default_factory=dict)
+    closed_gates: list[str] = field(default_factory=list)
+    powered_side_gates: list[str] = field(default_factory=list)
+    windows: dict[str, str] = field(default_factory=dict)
+    window_crossings: int = 0
     selected: int = 0
     trail: list = field(default_factory=list)
     actors: dict[str, Actor] = field(default_factory=dict)
@@ -130,6 +226,9 @@ class Run:
     outbreak_at: float = -1
     blackout: bool = False
     storm_until: float = 0
+    weather_kind: str = "cloud"
+    weather_until: float = 0
+    weather_cycle: int = 0
     shortcuts: list[str] = field(default_factory=list)
     latched: dict[str, float] = field(default_factory=dict)
     lure_area: str = ""
@@ -141,12 +240,62 @@ class Run:
     incident_site: str = ""
     ending: str | None = None
     death: str | None = None
+    cleared_fights: list[str] = field(default_factory=list)
+    difficulty: str = "normal"
+    run_id: str = ""
+    field_save: dict = field(default_factory=dict)
+    boss_plan: dict = field(default_factory=dict)
+    boss_history: list = field(default_factory=list)
+    boss_save: dict = field(default_factory=dict)
+    unlocked: list = field(default_factory=lambda:["arc","frost"])
+    alarm: float = 0
+    hordes: int = 0
+    evac_until: float = 0
+    combat_build: dict = field(default_factory=dict)
+    pending_fight: str = ""
+    fight_action: str = ""
+    exit_prepared: bool = False
+    cure_encounter_started: bool = False
+    cure_recipient: str = ""
+    cure_carrier: str = ""
+    cure_plan: str = ""
+    cure_box_point: tuple = ()
+    cure_protected_route: bool = False
+    cured_companion: str = ""
+    reserved_dose: bool = False
+    service_verified: bool = False
+    service_exit_open: bool = False
+    guard_companion: str = ""
+    guard_state: str = ""
+    ward_route: str = ""
+    ward_open: bool = False
+    ward_survivors: list[str] = field(default_factory=list)
+    ward_rescued: list[str] = field(default_factory=list)
+    isolated_residents: list[str] = field(default_factory=list)
+    phase_layout_ready: bool = False
 
     def __post_init__(self):
+        if isinstance(self.route, dict):
+            finale = self.route.get("sealed")
+            if isinstance(finale, str) and finale in CONSTRUCTION_SITES and not self.ending:
+                self.cure_encounter_started = self.cure_protected_route = self.ward_open = False
+                self.service_exit_open = self.service_verified = False
+                self.cure_plan = self.cure_carrier = self.ward_route = ""
+                self.cure_box_point = ()
+                self.ward_survivors.clear()
+                self.ward_rescued.clear()
+            for step, place in self.route.items():
+                if isinstance(place, str) and place in CONSTRUCTION_SITES:
+                    available = sorted(set(ROOM_EVENTS) - {p for p in self.route.values() if isinstance(p, str)})
+                    self.route[step] = Random(f"construction-route/{self.seed}/{step}").choice(available)
         if not valid_route(self.route):
             self.route = main_route(self.seed)
         if self.incident_site not in OUTBREAK_SITES:
             self.incident_site = outbreak_site(self.seed)
+        if self.weather_kind not in WEATHER_EFFECTS:
+            raise ValueError("invalid weather")
+        if not self.weather_until:
+            self.weather_until = self.elapsed + self.weather_duration()
 
     def observe(self, key):
         if key in OBSERVATIONS + LEGACY_EVIDENCE and key not in self.observations:
@@ -167,30 +316,64 @@ class Run:
         self.outbreak = self.blackout = True
         self.outbreak_at = self.elapsed
         self.release_infected()
-        for actor in self.actors.values():
+        contact_homes = {tuple(actor.home) for key, actor in self.actors.items()
+                         if key.startswith("contact_") and actor.area == "campus"}
+        for key, actor in self.actors.items():
             if actor.status == "passing":
-                actor.status = "gone"
+                stays = actor.kind == "stage_host" or key.startswith("passer_") and tuple(actor.home) not in contact_homes
+                actor.status = "waiting" if stays else "gone"
 
     def release_infected(self):
         if self.outbreak_at < 0:
             return
-        for actor in self.actors.values():
+        for key, actor in self.actors.items():
             if actor.status == "dormant" and self.elapsed - self.outbreak_at >= actor.spawn_delay:
+                if key.startswith("mutation_") and actor.concealed and actor.area == self.area != "campus":
+                    # A safe room does not gain a new ambush while the player is inside it.
+                    continue
                 actor.status = "hostile"
 
     @property
+    def infection_phase(self):
+        if not self.outbreak or self.outbreak_at < 0:
+            return 0
+        elapsed = self.elapsed - self.outbreak_at
+        return 3 if elapsed >= MUTATION_DELAY else 2 if elapsed >= SPREAD_DELAY else 1
+
+    @property
+    def mutation_kind(self):
+        return Random(f"infection-direction/{self.seed}").choice(MUTATIONS)
+
+    @property
     def weather(self):
-        if self.elapsed < self.storm_until or "lock_log" in self.observations or "playback" in self.observations or self.elapsed > 260:
-            return "rain"
-        return "cloud" if self.elapsed < 100 else "clear"
+        if self.elapsed < self.storm_until:
+            return "storm"
+        return "cloud" if self.night and self.weather_kind == "clear" else self.weather_kind
+
+    def weather_duration(self):
+        return Random(f"weather-length/{self.seed}/{self.weather_cycle}").randint(6, 10) * MINUTE_SECONDS
+
+    def next_weather(self):
+        current = "cloud" if self.night and self.weather_kind == "clear" else self.weather_kind
+        candidates = [kind for kind in WEATHER_EFFECTS
+                      if kind != current and (not self.night or kind != "clear")]
+        rng = Random(f"weather-type/{self.seed}/{self.weather_cycle + 1}")
+        return rng.choices(candidates, weights=[WEATHER_WEIGHTS[kind] for kind in candidates])[0]
+
+    def advance_weather(self):
+        while self.elapsed >= self.weather_until:
+            self.weather_kind = self.next_weather()
+            self.weather_cycle += 1
+            self.weather_until += self.weather_duration()
 
     @property
     def night(self):
-        return "playback" in self.observations or (self.blackout and self.minute >= DARK_MINUTE)
+        return "playback" in self.observations or self.blackout
 
     @property
     def team(self):
-        return [key for key, actor in self.actors.items() if actor.status in ("joined", "bitten") and actor.choice in ("join", "trust", "escort")]
+        return [key for key, actor in self.actors.items() if actor.status in ("joined", "bitten")
+                and actor.choice in ("join", "trust", "escort", "lawn_fast", "lawn_slow", "ward")]
 
     @property
     def goal(self):
@@ -199,6 +382,43 @@ class Run:
     @property
     def goal_area(self):
         return self.route[self.goal]
+
+    def expose_player(self, cause):
+        if self.patient_zero:
+            if not self.immunity_seen:
+                self.immunity_seen = True
+                return "immunity_seen"
+            return ""
+        self.infection_until = self.elapsed + 1.35
+        self.infection_cause = cause
+        return "throw_infected" if cause == "contamination" else "infection_started"
+
+    def start_cure_encounter(self, lookout=""):
+        if not self.cure_encounter_started:
+            self.cure_encounter_started = True
+            self.cure_recipient = next((key for key in self.team if key != lookout
+                                        and (key != self.guard_companion or self.guard_state != "kept")), "")
+            if self.cure_recipient:
+                ally = self.actors[self.cure_recipient]
+                if ally.status != "bitten":
+                    ally.status, ally.infection = "bitten", INFECTION_SECONDS
+        return self.cure_candidate
+
+    @property
+    def cure_candidate(self):
+        key = self.cure_recipient
+        return key if key in self.team and self.actors[key].status == "bitten" else ""
+
+    def use_cure(self):
+        return self.treat_companion(self.cure_candidate)
+
+    def treat_companion(self, key):
+        if key in self.team and self.actors[key].status == "bitten":
+            ally = self.actors[key]
+            ally.status, ally.infection, ally.choice = "joined", 0, "join"
+            self.cured_companion = key
+            return True
+        return False
 
     def alternate_clue_site(self):
         if len(self.route) == len(MAIN_STEPS):
@@ -216,21 +436,62 @@ class Run:
 
     def spend_time(self, seconds):
         self.elapsed += seconds
+        self.advance_weather()
         self.hunger = max(0, self.hunger - seconds * .155)
         self.thirst = max(0, self.thirst - seconds * .225)
 
     def add_gear(self, item):
-        self.pack[item] += 5 if item == "bat" else 1
-        if item == "lamp" and self.battery <= 0:
-            self.battery = 85
+        if item in ("key", "bike", "bat", "knife"):
+            self.pack[item] = 1
+            if item == "bat":
+                self.bat_uses = BAT_DURABILITY
+        else:
+            self.pack[item] += 1
 
     @classmethod
     def read(cls, payload):
+        payload = dict(payload)
+        payload.pop("battery", None)
+        payload.pop("lamp_on", None)
+        old_exit_prepared = payload.pop("evacuation_report", False)
+        legacy_exit = "exit_prepared" not in payload
+        payload.setdefault("exit_prepared", old_exit_prepared)
+        payload.setdefault("service_verified", payload.get("service_exit_open", False))
+        if "weather_kind" not in payload and ("playback" in payload.get("observations", ()) or payload.get("elapsed", 0) > 260):
+            payload["weather_kind"] = "storm"
+        if not isinstance(payload.get("pack"), dict):
+            raise ValueError("invalid inventory")
+        if "lamp" in payload["pack"] or "cell" in payload["pack"]:
+            slot = payload.get("selected", 0)
+            selected = OLD_GEAR[slot] if 0 <= slot < len(OLD_GEAR) else "food"
+            payload["selected"] = GEAR.index(selected) if selected in GEAR else 0
+            payload["pack"] = {item: payload["pack"].get(item, 0) for item in GEAR}
+        else:
+            payload["pack"] = {**dict.fromkeys(GEAR, 0), **payload["pack"]}
         state = cls(**payload)
-        state.actors = {key: Actor(**value) for key, value in state.actors.items()}
-        state.caches = [Cache(**value) for value in state.caches]
+        state.event_progress.pop("waypoint", None)
+        if state.patient_zero:
+            state.infection_until = 0
+        state.actors = {}
+        for key, old_actor in payload.get("actors", {}).items():
+            actor = dict(old_actor)
+            actor.pop("health", None)
+            actor["kind"] = LEGACY_INFECTED.get(actor["kind"], actor["kind"])
+            if actor["status"] == "bitten":
+                actor["infection"] = min(INFECTION_SECONDS, actor["infection"])
+            state.actors[key] = Actor(**actor)
+        state.caches = [Cache(**{**value, "item": "" if value["item"] in ("lamp", "cell") else value["item"]})
+                        for value in state.caches]
+        state.projectiles = [Projectile(**value) for value in state.projectiles]
         state.encounters = {key: Encounter(**value) for key, value in state.encounters.items()}
+        if legacy_exit and any(e.status == "resolved" and e.outcome == "route_verified"
+                               for e in state.encounters.values()):
+            state.exit_prepared = True
         state.encounters = choose_events(state.seed, state.encounters)
+        current_actors = {event.actor_id for event in state.encounters.values()}
+        state.actors = {key: actor for key, actor in state.actors.items()
+                        if not key.startswith("enc_") or actor.status not in ("waiting", "disguised")
+                        or key in current_actors}
         if not state.outbreak:
             state.actors = {
                 key: actor for key, actor in state.actors.items()
@@ -246,7 +507,7 @@ class Run:
                 for actor in state.actors.values():
                     if actor.status == "hostile":
                         actor.status = "dormant"
-        if state.area not in ("campus", *LOCATIONS) or not 0 <= state.selected < len(GEAR):
+        if state.area not in ("campus", *LOCATIONS, *CONSTRUCTION_SITES) or not 0 <= state.selected < len(GEAR):
             raise ValueError("invalid travel state")
         if len(state.position) != 2 or not all(math.isfinite(v) for v in state.position):
             raise ValueError("invalid player position")
@@ -258,9 +519,15 @@ class Run:
 class RunStore:
     def __init__(self, directory=None):
         base = Path(os.environ.get("LOCALAPPDATA", Path.home())) / APP_FOLDER
-        self.directory = Path(directory) if directory is not None else base / "last-report"
+        self.directory = Path(directory) if directory is not None else base / "last-report-baseball-integrated"
+        first_launch = not self.directory.exists()
         self.directory.mkdir(parents=True, exist_ok=True)
         if directory is None:
+            if first_launch:
+                for filename in ("run.json", "profile.json", "outbreak-progression.json"):
+                    previous = base / "last-report" / filename
+                    if previous.is_file():
+                        shutil.copy2(previous, self.directory / filename)
             self.backup_legacy(base)
 
     def backup_legacy(self, base):
@@ -299,6 +566,7 @@ class RunStore:
             return None
 
     def save(self, run):
+        if hasattr(self,"sync"): self.sync(run)
         self.write("run", {"closed": run.death or run.ending} if run.death or run.ending else asdict(run))
 
     def load(self):
@@ -345,13 +613,28 @@ class CampusSlots:
     """Use the existing collision geometry to find connected, protected spawn cells."""
     def __init__(self, world, rooms):
         self.world = world
+        self.rooms = rooms
         self.start = tile_center(SPAWN_TILE)
-        self.doors = {key: world.door(CAMPUS_BUILDINGS[key]) for key in LOCATIONS}
         self.reachable = self.connected()
+        self.doors = {key: Vector2(self.near(world.door(CAMPUS_BUILDINGS[key]))) for key in LOCATIONS}
+        self.construction_doors = {key: self.near(world.door(building))
+                                   for key, building in CONSTRUCTION_SITES.items()}
+        self.stage_host = self.near(Vector2(STAGE_HOST_TILE) * 32)
         self.side_exits = {}
-        for key in ("general_2", "engineering_1", "engineering_2", "chemistry", "gym"):
+        self.side_entries = {}
+        for key in ("general_2", "engineering_1", "engineering_2", "chemistry", "gym",
+                    "education", "main_library", "xin_hall", "delta_hall"):
             footprint = pygame.Rect(CAMPUS_BUILDINGS[key]["rect"].pixels())
-            self.side_exits[key] = self.near((footprint.right + 45, footprint.centery))
+            approach = (footprint.left - 37, footprint.bottom - 30) if key == "delta_hall" else (footprint.right + 45, footprint.centery)
+            self.side_exits[key] = self.near(approach)
+            room = rooms[key]
+            fixture = next((f.point for f in room.fixtures if f.key == "side_exit"), None)
+            if fixture is None:
+                cells = self.walkable_cells(room.entry, 20, room.hit)
+                reserved = [room.story_point, room.event_point, *(f.point for f in room.fixtures)]
+                fixture = max((p for p in cells if all(distance(p, spot) > 55 for spot in reserved)),
+                              key=lambda p: p[0] + distance(p, room.entry) * .3)
+            self.side_entries[key] = fixture
         self.path_points = [
             Vector2(x * 32, y * 32)
             for road in ROADS + WALKWAYS
@@ -369,6 +652,88 @@ class CampusSlots:
         passer_tiles = ((139,43), (133,48), (126,54), (117,64), (94,79))
         self.passer_points = [self.near(Vector2(tile) * 32) for tile in passer_tiles]
         self.containers = {key: self.room_containers(room) for key, room in rooms.items()}
+        self.start_rooms = sorted(self.containers, key=lambda key: distance(self.doors[key], self.start))[:3]
+        self.window_entries, self.window_exits = {}, {}
+        self.window_walls, self.window_sills, self.room_window_walls = {}, {}, {}
+        self.room_window_axes = {}
+        for key in sorted(set(self.side_entries) | {"clinic", "computer_science", "materials_tech"}):
+            room = rooms[key]
+            reserved = [room.entry, room.story_point, room.event_point, *[f.point for f in room.fixtures],
+                        *(point for point, _ in self.containers[key])]
+            if key in self.side_entries:
+                reserved.append(self.side_entries[key])
+            cells = self.walkable_cells(room.entry, 16, room.hit)
+            candidates = [p for p in cells if all(distance(p, spot) > 45 for spot in reserved)
+                          and not any(section.bounds.inflate(24, 24).collidepoint(p)
+                                      for section in room.sections.values())]
+            if not candidates:
+                continue
+            footprint = pygame.Rect(CAMPUS_BUILDINGS[key]["rect"].pixels())
+            for fraction in (.24, .76, .17, .83, .32, .68):
+                wall = (round(footprint.left + footprint.width * fraction), footprint.bottom - 1)
+                sill = world.facade_window_sill(key, wall[0])
+                outside = self.near((wall[0], wall[1] + 26))
+                if (sill is not None and outside[1] > wall[1] and distance(outside, wall) <= 65
+                        and distance(outside, self.doors[key]) >= 38):
+                    break
+            else:
+                continue
+            south_edges = [(end[0] + 17, start[0] - 17, start[1])
+                           for start, end in zip(room.outline, room.outline[1:] + room.outline[:1])
+                           if start[1] == end[1] and start[0] - end[0] > 55]
+            wall_candidates = [(point, (point[0], y)) for point in candidates for left, right, y in south_edges
+                               if left <= point[0] <= right and 12 <= y - point[1] <= 80]
+            axis = (1, 0)
+            if not wall_candidates:
+                axis = (0, 1)
+                side_edges = [(min(start[1], end[1])+17, max(start[1], end[1])-17,
+                               start[0], 1 if end[1] < start[1] else -1)
+                              for start, end in zip(room.outline, room.outline[1:] + room.outline[:1])
+                              if start[0] == end[0] and abs(start[1]-end[1]) > 55]
+                wall_candidates = [(point, (x, point[1])) for point in candidates for top, bottom, x, normal in side_edges
+                                   if top <= point[1] <= bottom and 12 <= (point[0]-x)*normal <= 80]
+                if not wall_candidates:
+                    continue
+            inside, inside_wall = min(wall_candidates, key=lambda pair: (
+                (pair[1][0] < room.entry[0]) != (wall[0] < footprint.centerx),
+                abs(pair[0][0] - room.entry[0]) + distance(*pair)*2))
+            self.window_walls[key], self.window_sills[key] = wall, sill
+            self.room_window_walls[key] = inside_wall
+            self.room_window_axes[key] = axis
+            self.window_exits[key], self.window_entries[key] = outside, inside
+        self.event_points = {}
+        self.hidden_spots = {}
+        self.quarantine_doors, self.service_entries, self.service_exits = {}, {}, {}
+        for key, room in rooms.items():
+            reserved = [room.entry, room.story_point, room.event_point, *(f.point for f in room.fixtures)]
+            if key in self.side_entries:
+                reserved.append(self.side_entries[key])
+            walkable = self.walkable_cells(room.entry, 24, room.hit)
+            self.hidden_spots[key] = [
+                p for p in self.walkable_cells(room.entry, 30, room.hit)
+                if all(distance(p, point) >= 112 for point in reserved)
+            ]
+            if key in self.window_entries:
+                reserved.append(self.window_entries[key])
+            reserved.extend(point for point, _ in self.containers[key])
+            candidates = [p for p in walkable if all(distance(p, point) >= 33 for point in reserved)
+                          and not any(section.bounds.inflate(24, 24).collidepoint(p)
+                                      for section in room.sections.values())]
+            self.quarantine_doors[key] = min(candidates, key=lambda p: abs(distance(p, room.story_point)-158))
+            self.service_entries[key] = max(candidates, key=lambda p: min(distance(p, room.entry),
+                                                                         distance(p, self.quarantine_doors[key])))
+            footprint = pygame.Rect(CAMPUS_BUILDINGS[key]["rect"].pixels())
+            approach = (footprint.right + 47, footprint.bottom + 33)
+            self.service_exits[key] = self.near(approach)
+        for key in ("general_4", "gym", "xin_hall"):
+            room = rooms[key]
+            cells = self.walkable_cells(room.entry, 16, room.hit)
+            occupied = [room.story_point, room.event_point, *(f.point for f in room.fixtures),
+                        *(point for point, _ in self.containers[key])]
+            choices = [p for p in cells if all(distance(p, spot) >= 48 for spot in occupied)]
+            near = min(choices, key=lambda p: distance(p, room.event_point))
+            far = max(choices, key=lambda p: distance(p, near))
+            self.event_points[key] = (near, far)
         self.enemies = self.enemy_groups()
 
     def connected(self):
@@ -417,16 +782,104 @@ class CampusSlots:
                     break
         return spots
 
+    def restore_room_positions(self, run):
+        """Keep an older save playable if a rebuilt floor covered a standing point."""
+        cells = {}
+
+        if run.area in self.construction_doors:
+            change_area(run, "campus", self.construction_doors[run.area], self.world.collides)
+        for key, actor in list(run.actors.items()):
+            if actor.area in CONSTRUCTION_SITES:
+                if key in run.team:
+                    actor.area = run.area
+                    regroup_companion(actor, run.position, 0, self.world.collides if run.area == "campus"
+                                      else self.rooms[run.area].hit, run.facing)
+                else:
+                    del run.actors[key]
+        relocated = [cache for cache in run.caches
+                     if cache.area in CONSTRUCTION_SITES and cache.item and not cache.taken]
+        run.caches[:] = [cache for cache in run.caches if cache.area not in CONSTRUCTION_SITES]
+        vacancies = [cache for cache in run.caches if cache.area in self.rooms and cache.area not in run.locked
+                     and not cache.item and not cache.taken]
+        for index, cache in enumerate(relocated):
+            if index < len(vacancies):
+                vacancies[index].item = cache.item
+            else:
+                run.add_gear(cache.item)
+
+        def safe(area, point):
+            if area == "campus":
+                return self.near(point) if self.world.collides(body(point)) else point
+            room = self.rooms.get(area)
+            if room is None or not room.hit(body(point)):
+                return point
+            if area not in cells:
+                cells[area] = self.walkable_cells(room.entry, 8, room.hit)
+            return min(cells[area], key=lambda p: distance(point,p))
+
+        new_position = safe(run.area,run.position)
+        if new_position != run.position:
+            run.position = new_position
+            run.trail.clear()
+        for cache in run.caches:
+            if not cache.taken:
+                cache.position = safe(cache.area,cache.position)
+        for actor in run.actors.values():
+            actor.position = safe(actor.area,actor.position)
+            actor.home = safe(actor.area,actor.home)
+        self.restore_stage_host(run)
+        self.restore_contacts(run)
+
+    def restore_stage_host(self, run):
+        host = run.actors.get("stage_host")
+        if host is None:
+            run.actors["stage_host"] = Actor("stage_host", self.stage_host,
+                                             status="waiting" if run.outbreak else "passing")
+        elif host.kind == "stage_host" and host.status in ("sheltered", "gone", "passing"):
+            host.status = "waiting" if run.outbreak else "passing"
+
+    def restore_contacts(self, run):
+        if "contact_0" in run.actors:
+            return
+        rng = Random(f"disguised-contacts/{run.seed}")
+        outdoor = [("campus", point) for point in rng.sample(self.passer_points, 3)]
+        indoor = []
+        excluded = set(run.locked) | set(run.route.values()) | set(STORY_ROOMS)
+        occupied = {actor.area for actor in run.actors.values() if actor.infected and actor.area != "campus"}
+        for area, room in sorted(self.rooms.items()):
+            if area in excluded or area in occupied:
+                continue
+            reserved = (self.quarantine_doors[area], self.service_entries[area],
+                        *(point for point, _ in self.containers[area]))
+            options = [point for point in self.hidden_spots[area]
+                       if not any(section.bounds.inflate(24, 24).collidepoint(point)
+                                  for section in room.sections.values())
+                       and all(distance(point, spot) > 39 for spot in reserved)]
+            if options:
+                indoor.append((area, rng.choice(options)))
+        indoor = rng.sample(indoor, min(3, len(indoor)))
+        positions = outdoor + indoor
+        disguised = {rng.randrange(len(outdoor))}
+        if indoor:
+            disguised.add(len(outdoor) + rng.randrange(len(indoor)))
+        used = {event.person for event in run.encounters.values()}
+        names = rng.sample([index for index in range(len(NAMES)) if index not in used], len(positions))
+        for index, (area, point) in enumerate(positions):
+            run.actors[f"contact_{index}"] = Actor(
+                "student", point, area, "disguised" if index in disguised else "waiting",
+                identity=names[index],
+            )
+
     def place_supplies(self, run):
         rng = Random(f"stocked-rooms/{run.seed}")
-        starts = sorted(self.containers, key=lambda key: distance(self.doors[key], self.start))[:3]
-        early = ["water", "food", "lamp", "bat"]
+        starts = self.start_rooms
+        early = ["water", "food", "water", "bat"]
         rng.shuffle(early)
         rooms = [key for key in self.containers if key not in starts]
         rng.shuffle(rooms)
-        staples = ["water", "food"] * 10
+        staples = ["water", "food"] * math.ceil(len(rooms) / 2)
         rng.shuffle(staples)
-        extras = ["water"] * 7 + ["food"] * 6 + ["cell"] * 6 + ["bat"] * 2 + ["bike"]
+        extras = ["water"] * 10 + ["food"] * 10 + ["bike"]
         rng.shuffle(extras)
         caches = []
         for key in [*starts, *rooms]:
@@ -436,7 +889,7 @@ class CampusSlots:
                 if key in starts and early:
                     item = early.pop()
                 elif index == 0:
-                    item = staples.pop()
+                    item = staples.pop() if staples else rng.choice(("water", "food"))
                 else:
                     item = ""
                 caches.append(Cache(f"{key}/{index}", key, point, item, container=container))
@@ -446,10 +899,22 @@ class CampusSlots:
         rng.shuffle(spare)
         for cache, item in zip(spare, extras):
             cache.item = item
+        bat_point = (51 * 32 + 16, 42 * 32 + 16)
+        caches.append(Cache("campus/materials_lab_court/bat", "campus", bat_point, "bat", container="ground"))
         return caches
 
     def restore_supplies(self, run):
         if run.supply_layout >= 2:
+            if not any(cache.id == "campus/materials_lab_court/bat" for cache in run.caches):
+                bat_point = (51 * 32 + 16, 42 * 32 + 16)
+                run.caches.append(Cache("campus/materials_lab_court/bat", "campus", bat_point, "bat", container="ground"))
+            missing = self.containers.keys() - {cache.area for cache in run.caches}
+            for area in sorted(missing):
+                rng = Random(f"expanded-campus-supplies/{run.seed}/{area}")
+                choices = self.containers[area]
+                for index, (point, container) in enumerate(rng.sample(choices, min(3, len(choices)))):
+                    item = rng.choice(("food","water")) if index == 0 else ""
+                    run.caches.append(Cache(f"{area}/{index}",area,point,item,container=container))
             return
         previously_opened = {(cache.area, tuple(cache.position)) for cache in run.caches if cache.taken}
         consumed = Counter(cache.item for cache in run.caches if cache.taken and cache.item)
@@ -459,6 +924,26 @@ class CampusSlots:
                 consumed[cache.item] -= 1
                 cache.taken = True
         run.supply_layout = 2
+
+    def stock_new_supplies(self, run):
+        if run.supply_layout >= 3:
+            return
+        rng = Random(f"emergency-supplies/{run.seed}")
+        empty = [cache for cache in run.caches if cache.area != "campus" and not cache.taken and not cache.item]
+        rng.shuffle(empty)
+        early = [cache for cache in empty if cache.area in self.start_rooms]
+        preferred = early[:1] or [cache for cache in run.caches if cache.area in self.start_rooms
+                                  and cache.item in ("food", "water") and not cache.taken][:1]
+        if preferred:
+            preferred[0].item = "key"
+        copies = [cache for cache in empty if not cache.item and cache.area not in run.locked
+                  and cache.area not in self.start_rooms]
+        for cache in copies[:2]:
+            cache.item = "key"
+        remaining = [cache for cache in empty if not cache.item]
+        for cache, item in zip(remaining, ("knife", "knife") + ("bandage",) * 11):
+            cache.item = item
+        run.supply_layout = 3
 
     def enemy_groups(self):
         protected = [self.start, *self.doors.values(), *self.incidents.values()]
@@ -472,31 +957,115 @@ class CampusSlots:
             ])
         return groups
 
-    def restore_mutations(self, run):
-        if any(key.startswith("mutation_") for key in run.actors):
+    def restore_infection_phases(self, run):
+        if run.phase_layout_ready:
             return
-        mutant_rng = Random(f"late-mutations/{run.seed}")
+        rng = Random(f"infection-phases/{run.seed}")
+        site = self.incidents[run.incident_site]
+        outdoor = sorted(((key, actor) for key, actor in run.actors.items() if key.startswith("enemy_")),
+                         key=lambda pair: distance(pair[1].home, site))
+        for index, (_, actor) in enumerate(outdoor):
+            if actor.status == "dormant":
+                actor.spawn_delay = (index % 3) * 5 if index < 9 else SPREAD_DELAY
+        guarded = set()
+        for actor in run.actors.values():
+            if actor.guard_door:
+                area, _, side = actor.guard_door.partition("/")
+                guarded.add(area)
+                if actor.status == "dormant":
+                    actor.spawn_delay = SPREAD_DELAY
+                    point = (self.side_exits if side else self.doors).get(area)
+                    if point and distance(point, actor.position) >= 45:
+                        actor.position = actor.home = tuple(point)
+            elif actor.status == "dormant" and actor.area != "campus":
+                actor.spawn_delay = max(actor.spawn_delay, SPREAD_DELAY)
+        for area in sorted(self.side_exits.keys() - guarded, key=lambda key: distance(self.doors[key], site))[:max(0, 2-len(guarded))]:
+            point = self.doors[area]
+            run.actors[f"guard_{area}"] = Actor("stalker", tuple(point), status="dormant",
+                                                   spawn_delay=SPREAD_DELAY, guard_door=area)
+
+        # Keep active enemies from older saves, but reschedule their dormant replacements.
+        for key in [key for key, actor in run.actors.items()
+                    if key.startswith("mutation_") and actor.status == "dormant"]:
+            del run.actors[key]
+        kind = run.mutation_kind
+        if kind == "hidden":
+            occupied_rooms = {actor.area for actor in run.actors.values() if actor.infected}
+            rooms = [area for area, spots in self.hidden_spots.items()
+                     if spots and area not in occupied_rooms and area != run.area]
+            rooms.sort(key=lambda key: distance(self.doors[key], site))
+            for area in rng.sample(rooms[:8], min(3, len(rooms))):
+                run.actors[f"mutation_phase_{area}"] = Actor(
+                    kind, rng.choice(self.hidden_spots[area]), area, status="dormant",
+                    spawn_delay=MUTATION_DELAY, concealed=True)
+        else:
+            self.place_trailing_mutations(run, rng, kind)
+        run.phase_layout_ready = True
+
+    def place_trailing_mutations(self, run, rng, kind):
         candidates = [*self.enemies[1], *self.enemies[2]]
-        mutant_rng.shuffle(candidates)
+        rng.shuffle(candidates)
         occupied = [actor.position for actor in run.actors.values() if actor.infected and actor.area == "campus"]
-        late_types = [*MUTATIONS]
-        if mutant_rng.random() < .5:
-            late_types.append(mutant_rng.choice(MUTATIONS))
-        mutant_rng.shuffle(late_types)
-        for index, kind in enumerate(late_types):
+        for index in range(3):
             point = next((point for point in candidates if all(distance(point, other) >= 125 for other in occupied)), None)
             if point is None:
                 break
             occupied.append(point)
-            run.actors[f"mutation_{index}"] = Actor(kind, point, status="dormant",
-                                                     spawn_delay=72 + index * 18 + mutant_rng.randint(0, 9))
+            run.actors[f"mutation_phase_{index}"] = Actor(kind, point, status="dormant", spawn_delay=MUTATION_DELAY)
+
+    def restore_access(self, run):
+        if run.access_ready:
+            return
+        rng = Random(f"campus-access/{run.seed}")
+        lockable = sorted(set(self.doors) - set(self.start_rooms) - {run.area})
+        run.locked = rng.sample(lockable, rng.randint(3, 5))
+        available = [c for c in run.caches if c.area in self.doors and not c.taken and c.area not in run.locked]
+        if available:
+            candidate = rng.choice([c for c in available if not c.item] or available)
+            displaced = candidate.item
+            candidate.item = "key"
+            if displaced:
+                empty = [c for c in run.caches if c is not candidate and not c.item and not c.taken]
+                if empty:
+                    rng.choice(empty).item = displaced
+        else:
+            area = rng.choice(self.start_rooms)
+            point, container = self.containers[area][0]
+            run.caches.append(Cache("access/key", area, point, "key", container=container))
+        if not run.pack["bike"] and not any(c.item == "bike" and not c.taken for c in run.caches):
+            area = rng.choice(self.start_rooms)
+            point, _ = self.containers[area][0]
+            run.caches.append(Cache("access/bike", area, point, "bike", container="bike"))
+        carriers = [actor for key, actor in run.actors.items()
+                    if key.startswith("enemy_") and actor.status in ("dormant", "hostile")]
+        for actor in rng.sample(carriers, min(3, len(carriers))):
+            actor.carried_key = True
+        for area in rng.sample(sorted(self.side_entries), 5):
+            if rng.random() < .55:
+                side = rng.choice((False, True))
+                gate = area + ("/side" if side else "")
+                point = self.side_exits[area] if side else tuple(self.doors[area])
+                spot = self.near(Vector2(point) + (0, 32))
+                run.actors[f"guard_{area}"] = Actor("stalker", spot, status="dormant",
+                                                   spawn_delay=6, guard_door=gate)
+        for index, area in enumerate(rng.sample(sorted(self.doors), 7)):
+            candidates = self.hidden_spots[area]
+            if candidates:
+                run.actors[f"indoor_{area}"] = Actor("hidden", rng.choice(candidates), area,
+                                                    status="dormant", spawn_delay=3 + index * 2,
+                                                    concealed=True)
+        run.access_ready = True
 
     def new(self, seed=None):
         seed = SystemRandom().getrandbits(63) if seed is None else seed
         rng = Random(seed)
-        run = Run(seed, self.start, encounters=choose_events(seed))
+        patient_zero = Random(f"patient-zero/{seed}").randrange(100) < PATIENT_ZERO_CHANCE
+        initial_weather = Random(f"weather-start/{seed}").choices(tuple(WEATHER_WEIGHTS),
+                                                                  weights=tuple(WEATHER_WEIGHTS.values()))[0]
+        run = Run(seed, self.start, encounters=choose_events(seed), patient_zero=patient_zero,
+                  weather_kind=initial_weather)
         self.restore_supplies(run)
-        kinds = [kind for kind in KINDS if kind not in MUTATIONS] * 6
+        kinds = (["hunter"] * 17 + ["hidden"] * 6 + ["stalker"] * 4 + ["thrower"] * 3)
         rng.shuffle(kinds)
         for group in self.enemies:
             selected = []
@@ -506,10 +1075,12 @@ class CampusSlots:
                 if all(distance(point, other) >= 125 for other in selected):
                     selected.append(point)
                     enemy_id = f"enemy_{len(run.actors)}"
-                    run.actors[enemy_id] = Actor(kinds.pop(), point, status="dormant", spawn_delay=((len(selected)-1) % 3) * 10)
+                    kind = kinds.pop()
+                    run.actors[enemy_id] = Actor(kind, point, status="dormant",
+                                                 spawn_delay=((len(selected)-1) % 3) * 5,
+                                                 concealed=kind == "hidden")
                     if len(selected) == 10:
                         break
-        self.restore_mutations(run)
         run.actors.update({
             "student": Actor("student", (530, 350), "education"),
             "clerk": Actor("clerk", (1010, 342), "main_library"),
@@ -517,17 +1088,23 @@ class CampusSlots:
         })
         for i, point in enumerate(self.passer_points):
             run.actors[f"passer_{i}"] = Actor("student", point, status="passing", identity=i)
+        self.restore_stage_host(run)
+        self.restore_access(run)
+        self.stock_new_supplies(run)
+        self.restore_infection_phases(run)
+        self.restore_contacts(run)
         return run
 
 
 def nearby_targets(run, area):
     return [
         (key, actor) for key, actor in run.actors.items()
-        if actor.area == area and actor.status not in ("gone", "dormant") and actor.entry_delay <= 0
+        if actor.area == area and actor.status not in ("gone", "dormant", "contained") and actor.entry_delay <= 0
+        and (run.outbreak or not key.startswith("contact_"))
     ]
 
 
-def use_gear(run, item, collides):
+def use_gear(run, item, collides, *, heavy=False, heading=None):
     if not run.pack[item]:
         return "empty"
     if item in ("food", "water"):
@@ -537,35 +1114,58 @@ def use_gear(run, item, collides):
             return "full"
         setattr(run, field_name, min(100, need + (38 if item == "food" else 46)))
         run.pack[item] -= 1
-    elif item == "lamp":
-        if run.battery <= 0:
-            return "empty_battery"
-        run.lamp_on = not run.lamp_on
-    elif item == "cell":
-        if not run.pack["lamp"] or run.battery > 85:
-            return "no_charge"
-        run.battery = min(100, run.battery + 58)
-        run.pack[item] -= 1
+    elif item == "key":
+        return "key_ready"
     elif item == "bike":
         if run.area != "campus":
             return "bike_outside"
         run.riding = not run.riding
-    else:
-        direction = Vector2(FACING[run.facing])
-        run.pack["bat"] -= 1
-        for _, enemy in nearby_targets(run, run.area):
+    elif item == "bandage":
+        if run.injury_until <= run.elapsed:
+            return "no_injury"
+        run.injury_until = 0
+        run.pack[item] -= 1
+    elif item in WEAPON_STATS:
+        heavy = heavy and item == "knife"
+        reach, effort, damage = HEAVY_KNIFE if heavy else WEAPON_STATS[item]
+        if run.stamina < effort:
+            return "too_tired"
+        run.stamina -= effort
+        direction = heading if heading is not None else Vector2(FACING[run.facing])
+        targets = sorted(nearby_targets(run, run.area), key=lambda pair: distance(pair[1].position, run.position))
+        hit = False
+        for key, enemy in targets:
             if not enemy.infected:
                 continue
             delta = Vector2(enemy.position) - run.position
-            if delta.length_squared() < 175**2:
+            if item == "bat" and delta.length_squared() < 175**2:
                 enemy.alerted = 4
                 enemy.chasing = True
-            if delta.length_squared() <= 82**2 and delta.dot(direction) >= -5 and visible(run.position, enemy.position, collides):
+            if delta.length_squared() <= reach**2 and delta.dot(direction) >= -5 and visible(run.position, enemy.position, collides):
+                hit = True
+                enemy.weapon_damage += damage
+                defeated = enemy.weapon_damage >= (5 if enemy.kind == "stalker" else 4)
                 enemy.windup = 0
-                enemy.cooldown = .95
-                force = {"armored": 28, "brute": 16}.get(enemy.kind, 68)
-                enemy.position = tuple(move(enemy.position, direction * force, collides))
-    return f"used_{item}"
+                enemy.throw_target = ()
+                enemy.stunned = 1.65 if item == "bat" else .9 if heavy else .58
+                enemy.concealed = False
+                enemy.chasing = False
+                enemy.moving = False
+                if item == "bat" and not defeated:
+                    enemy.position = tuple(move(enemy.position, direction * 60, collides))
+                if defeated:
+                    enemy.status = "gone"
+                if enemy.carried_key:
+                    enemy.carried_key = False
+                    run.caches.append(Cache(f"drop/{key}", run.area, enemy.position, "key", container="dropped_key"))
+                if item == "knife":
+                    break
+        if hit and item == "bat":
+            run.bat_uses -= 1
+            if run.bat_uses <= 0:
+                run.pack["bat"] = 0
+                return "bat_broken"
+    return f"used_{item}_heavy" if item == "knife" and heavy else f"used_{item}"
 
 
 def follow(actor, target, speed, dt, collides):
@@ -587,22 +1187,159 @@ def follow(actor, target, speed, dt, collides):
     actor.position = tuple(direct)
 
 
+def regroup_companion(companion, position, index, collides, heading="down"):
+    backward = -Vector2(FACING[heading])
+    for offset in (backward, backward.rotate(90), backward.rotate(-90), -backward):
+        point = Vector2(position) + offset * (31 + index * 22)
+        if visible(position, point, collides):
+            break
+    else:
+        point = position
+    companion.position = tuple(point)
+    companion.moving = False
+    companion.follow_stall = 0
+    companion.flee_from = ()
+    companion.flee_until = 0
+
+
+def follow_companion(run, actor, index, dt, collides):
+    gap = distance(actor.position, run.position)
+    direct = visible(actor.position, run.position, collides)
+    if direct and gap <= 37 + index * 25:
+        actor.moving = False
+        actor.follow_stall = 0
+        return
+    target = run.position
+    if not direct:
+        target = next((point for point in reversed(run.trail)
+                       if distance(actor.position, point) > 17 and visible(actor.position, point, collides)), actor.position)
+    speed = (276 if run.riding else 203) + min(75, gap * .30)
+    if actor.status == "bitten" or actor.injury_until > run.elapsed:
+        speed *= .80
+    if run.cure_carrier != "player" and run.actors.get(run.cure_carrier) is actor:
+        speed *= .78
+    follow(actor, target, speed, dt, collides)
+    actor.follow_stall = 0 if direct else actor.follow_stall + dt
+    if actor.follow_stall >= 1.4 or gap > 425:
+        regroup_companion(actor, run.position, index, collides, run.facing)
+
+
+def nearby_threats(run, point, collides):
+    return [enemy for _, enemy in nearby_targets(run, run.area)
+            if enemy.infected and not enemy.concealed and not enemy.stunned
+            and distance(enemy.position, point) < 155 and visible(enemy.position, point, collides)]
+
+
+def stroll(run, key, person, dt, collides, radius):
+    """Pick short visible legs around a home point, without consuming story RNG."""
+    pos = Vector2(person.position)
+    person.moving = False
+    if not dt or pos.distance_squared_to(run.position) > 825**2:
+        return
+    near = Vector2(run.position) - pos
+    if near.length_squared() < 43**2 and visible(pos, run.position, collides):
+        if near.length_squared() > 4:
+            person.facing = facing(near)
+        return
+    # Brief, staggered orientation on first sight, then keep walking between legs.
+    if not person.walk_leg and not person.walk_retry:
+        person.walk_retry = run.elapsed + .14 + (person.identity % 5) * .035
+    if person.walk_retry > run.elapsed:
+        return
+    home = Vector2(person.home)
+    if not person.walk_to or pos.distance_squared_to(person.walk_to) < 2:
+        person.walk_leg += 1
+        rng = Random(f"walk/{run.seed}/{key}/{person.walk_leg}")
+        angle = rng.random() * 360
+        person.walk_to = ()
+        # Prefer the usual route. In cramped rooms try a shorter stride.
+        for i in range(16):
+            reach = radius * rng.uniform(.66, 1.) * (.55 if i >= 8 else 1.)
+            dest = home + Vector2(reach, 0).rotate(angle + i * 137.508)
+            if pos.distance_to(dest) < max(8, reach * .65):
+                continue
+            if visible(pos, dest, collides):
+                person.walk_to = tuple(dest)
+                break
+        if not person.walk_to:
+            # A fleeing civilian may end up around a corner from home.
+            if pos.distance_to(home) > radius:
+                for turn in (0, 45, -45, 85, -85):
+                    dest = pos + (home-pos).normalize().rotate(turn) * 24
+                    if visible(pos, dest, collides):
+                        person.walk_to = tuple(dest)
+                        break
+            if not person.walk_to:
+                person.walk_retry = run.elapsed + .38
+                return
+    speed = 33 + (sum(map(ord,key)) + person.identity * 7) % 19
+    if person.status == "bitten" or person.injury_until > run.elapsed:
+        speed *= .55
+    follow(person, person.walk_to, speed, dt, collides)
+    if not person.moving or Vector2(person.position).distance_to(person.walk_to) >= pos.distance_to(person.walk_to):
+        person.walk_to = ()
+
+
+def advance_civilian_flight(run, actor, dt, collides):
+    """Move away from the last known danger without walking through obstacles."""
+    if not actor.flee_from or actor.flee_until <= run.elapsed:
+        if actor.flee_from:
+            actor.walk_retry = run.elapsed + .36
+        actor.flee_from = ()
+        return False
+
+    start = Vector2(actor.position)
+    actor.walk_to = ()
+    away = start - actor.flee_from
+    away = away.normalize() if away else Vector2(FACING[actor.facing])
+    speed = 82 if actor.status == "bitten" or actor.injury_until > run.elapsed else 164
+    actor.moving = False
+    for lookahead in (32, 15):
+        for angle in (0, 45, -45, 90, -90):
+            shelter = start + away.rotate(angle) * lookahead
+            if visible(start, shelter, collides):
+                follow(actor, shelter, speed, dt, collides)
+                return True
+    return True
+
+
+def flee_from_infected(run, actor, enemies, dt, collides, radius):
+    threats = (enemy for enemy in enemies
+               if distance(actor.position, enemy.position) < radius
+               and visible(actor.position, enemy.position, collides))
+    closest = min(threats, key=lambda enemy: distance(actor.position, enemy.position), default=None)
+    if closest:
+        actor.flee_from = tuple(closest.position)
+        actor.flee_until = max(actor.flee_until, run.elapsed + 1.6)
+    return advance_civilian_flight(run, actor, dt, collides)
+
+
+def divert_with_companion(run, key, collides):
+    actor = run.actors.get(key)
+    if (not run.outbreak or run.infection_until or key not in run.team or actor.status != "joined"
+            or actor.area != run.area or distance(actor.position, run.position) > 72
+            or not visible(run.position, actor.position, collides)):
+        return False
+    threats = nearby_threats(run, actor.position, collides)
+    if not threats:
+        return False
+    actor.status, actor.choice, actor.moving = "waiting", "abandoned", False
+    actor.bait_until = run.elapsed + 6
+    for enemy in threats:
+        if enemy.target != key:
+            enemy.windup = 0
+            enemy.throw_target = ()
+        enemy.target = key
+    return True
+
+
 def change_area(run, area, point, collides):
     if run.area == area:
         return
     for i, key in enumerate(run.team):
         companion = run.actors[key]
-        if companion.choice == "escort" and (companion.area != run.area or
-                                             distance(companion.position, run.position) > 128):
-            continue
         companion.area = area
-        for dx, dy in ((0, -1), (1, 0), (-1, 0), (0, 1)):
-            offset = Vector2(point) + Vector2(dx, dy) * (25 + i * 23)
-            if not collides(body(offset)) and visible(point, offset, collides):
-                break
-        else:
-            offset = point
-        companion.position = tuple(offset)
+        regroup_companion(companion, point, i, collides, run.facing)
     run.area, run.position = area, tuple(point)
     run.trail.clear()
     run.riding = False
@@ -614,7 +1351,8 @@ def cross_door(run, area, source, destination, source_clear, destination_clear, 
     if run.outbreak and run.latched.get(door, 0) <= run.elapsed:
         pursuing = sorted(
             (actor for _, actor in nearby_targets(run, run.area)
-             if actor.infected and actor.chasing and actor.target in ("", "player")
+             if actor.infected and actor.chasing and not actor.stunned and not actor.concealed
+             and actor.target in ("", "player")
              and distance(source, actor.position) <= 165 and visible(actor.position, source, source_clear)),
             key=lambda actor: distance(source, actor.position),
         )[:2]
@@ -637,109 +1375,237 @@ def cross_door(run, area, source, destination, source_clear, destination_clear, 
         enemy.target = "player"
         enemy.moving = False
         enemy.entry_delay = 1.32 + index * .72
+        enemy.entry_gate = door
         remaining.append(enemy.kind)
     return remaining
 
 
-def simulate(run, dt, direction, sprinting, collides):
+def launch_projectile(run, enemy):
+    aim = Vector2(enemy.throw_target) - enemy.position
+    if not aim.length_squared():
+        return
+    rolls = Random(f"projectile/{run.seed}/{run.throws}")
+    run.throws += 1
+    run.projectiles.append(Projectile(run.area, enemy.position, tuple(aim.normalize() * 350),
+                                      rolls.random() < .4, rolls.random(), rolls.random()))
+
+
+def advance_projectiles(run, dt, collides, battle=None):
+    notices = []
+    active = []
+    for projectile in run.projectiles:
+        step = min(projectile.remaining, dt)
+        projectile.remaining -= dt
+        if projectile.area != run.area:
+            if projectile.remaining > 0:
+                active.append(projectile)
+            continue
+        velocity = Vector2(projectile.velocity)
+        start = Vector2(projectile.position)
+        samples = max(1, math.ceil(velocity.length() * step / 6))
+        for index in range(1, samples + 1):
+            point = start + velocity * step * index / samples
+            if collides(pygame.Rect(round(point.x) - 3, round(point.y) - 3, 6, 6)):
+                break
+            if distance(point, run.position) <= 15:
+                if battle:
+                    battle.hurt_player(14,6 if projectile.contaminated else 0)
+                    notices.append("throw_hit")
+                    break
+                if projectile.injury_roll < .35:
+                    run.injury_until = max(run.injury_until, run.elapsed + 10)
+                    notices.append("throw_injury")
+                    if projectile.contaminated and projectile.infection_roll < .20:
+                        if event := run.expose_player("contamination"):
+                            notices.append(event)
+                else:
+                    notices.append("throw_hit")
+                break
+        else:
+            if projectile.remaining > 0:
+                projectile.position = tuple(point)
+                active.append(projectile)
+    run.projectiles = active
+    return notices
+
+
+def simulate(run, dt, direction, sprinting, collides, *, crouching=False, battle=None):
     """Advance only during active gameplay. Output IDs for UI/audio events."""
     if run.death or run.ending:
         return []
     run.elapsed += dt
+    run.advance_weather()
+    if run.infection_until:
+        if run.elapsed >= run.infection_until:
+            run.death = run.infection_cause
+            return [run.death]
+        return []
     run.release_infected()
     outdoors = run.area == "campus"
+    weather = WEATHER_EFFECTS[run.weather] if outdoors else INDOOR_WEATHER
+    if run.stamina < 8:
+        run.exhausted = True
+    elif run.stamina >= 27:
+        run.exhausted = False
+    crouching = crouching and not run.riding
+    sprinting = sprinting and not crouching and not run.riding and not run.exhausted
+    if sprinting and direction:
+        run.stamina = max(0, run.stamina - dt * 17 * weather.sprint_cost)
+    else:
+        run.stamina = min(100, run.stamina + dt * 11)
     exertion = 1.27 if sprinting and direction else 1
     run.hunger = max(0, run.hunger - dt * .155 * exertion)
-    run.thirst = max(0, run.thirst - dt * .225 * exertion)
+    thirst_modifier = weather.sprint_thirst if sprinting and direction else 1
+    run.thirst = max(0, run.thirst - dt * .225 * exertion * thirst_modifier)
     if not run.hunger or not run.thirst:
         run.death = "hunger" if not run.hunger else "thirst"
         return [run.death]
-    if run.lamp_on:
-        run.battery = max(0, run.battery - dt * .78)
-        run.lamp_on = run.battery > 0
+    footstep = 0
     if direction:
         run.facing = facing(direction)
-        speed = 268 if run.riding else 192 if sprinting else 132
-        if outdoors and run.weather == "rain":
+        speed = 268 if run.riding else CROUCH_SPEED if crouching else 192 if sprinting else 132
+        speed *= weather.movement * (1.45 if battle and battle.rush>0 else 1)
+        if run.elapsed < run.injury_until:
             speed *= .8
+        if run.elapsed < run.stagger_until:
+            speed *= .5
+        if "carrying_parcel" in run.event_progress or run.cure_carrier == "player":
+            speed *= .78
+        previous = run.position
         run.position = tuple(move(run.position, direction.normalize() * speed * dt, collides))
+        if distance(previous, run.position) > .1:
+            footstep = 95 if run.riding else 7 if crouching else 65 if sprinting else 30
+            if not run.riding and run.elapsed < run.event_progress.get("quiet_until", 0):
+                footstep *= .5
     if not run.trail or distance(run.trail[-1], run.position) > 20:
         run.trail.append(run.position)
         del run.trail[:-45]
-    notices = []
+    notices = advance_projectiles(run, dt, collides, battle)
+    if run.infection_until:
+        return notices
     for key, actor in run.actors.items():
         if actor.entry_delay > 0:
             actor.entry_delay = max(0., actor.entry_delay - dt)
             if not actor.entry_delay and actor.area == run.area:
-                notices.append("door_breach/" + actor.kind)
+                remaining = run.latched.get(actor.entry_gate, 0) - run.elapsed
+                if remaining > 0:
+                    actor.entry_delay = remaining
+                else:
+                    if actor.entry_gate in run.closed_gates:
+                        run.closed_gates.remove(actor.entry_gate)
+                    notices.append("door_breach/" + actor.kind)
         if actor.status not in ("passing", "joined", "bitten") and not actor.infected:
             actor.moving = False
-        if actor.status != "bitten":
+        if actor.status not in ("bitten", "quarantined"):
             continue
         actor.infection -= dt
         if actor.infection <= 0:
-            actor.status = "turned"
+            actor.status = "contained" if actor.status == "quarantined" else "turned"
+            actor.kind = "hunter"
             actor.cooldown = .75
             notices.append("turned")
-        elif key in run.team and actor.area == run.area:
-            follow(actor, run.position, 94, dt, collides)
+    team = run.team
+    enemies = [actor for _, actor in nearby_targets(run, run.area)
+               if run.outbreak and actor.infected and not actor.concealed and not actor.stunned]
+    for i, key in enumerate(team):
+        actor = run.actors[key]
+        if actor.area != run.area:
+            actor.area = run.area
+            regroup_companion(actor, run.position, i, collides, run.facing)
+        elif not flee_from_infected(run, actor, enemies, dt, collides, 82):
+            follow_companion(run, actor, i, dt, collides)
+        if (run.outbreak and actor.status == "joined" and not actor.betrayal_checked
+                and distance(actor.position, run.position) <= 64
+                and visible(actor.position, run.position, collides)):
+            risks = {"stranger": .40, "hoarder": .55, "guard": .25, "mimic": .65}
+            risk = 1 if actor.carried else risks.get(actor.kind, .08)
+            threats = nearby_threats(run, run.position, collides)
+            if threats:
+                actor.betrayal_checked = True
+                if Random(f"companion-betrayal/{run.seed}/{key}").random() < risk:
+                    threat = min(threats, key=lambda enemy: distance(enemy.position, run.position))
+                    shove = Vector2(threat.position) - run.position
+                    if shove.length_squared():
+                        run.position = tuple(move(run.position, shove.normalize() * 30, collides))
+                    run.stagger_until = run.elapsed + 1.4
+                    actor.status, actor.choice = "gone", "traitor"
+                    notices.append("companion_betrayal/" + key)
+                    break
 
     active = nearby_targets(run, run.area)
-    for i, key in enumerate(run.team):
-        actor = run.actors[key]
-        if actor.status != "joined" or actor.area != run.area:
-            continue
-        if actor.carried and any(enemy.chasing and distance(enemy.position, actor.position) < 125
-                                 for _, enemy in active if enemy.infected):
-            actor.status = "gone"
-            notices.append("betrayal_dynamic" if key.startswith("enc_") else "betrayal")
-            continue
-        if distance(actor.position, run.position) > 42 + i*30:
-            target = run.position
-            if not visible(actor.position, target, collides):
-                target = next((point for point in reversed(run.trail)
-                               if distance(actor.position, point) > 17 and visible(actor.position, point, collides)), actor.position)
-            speed = 96 if actor.choice == "escort" else 238 if run.riding else 173
-            follow(actor, target, speed, dt, collides)
-        else:
-            actor.moving = False
+    mission = run.event_progress.get("mission") or {}
+    waiting_for_rescue = mission.get("actor") if mission.get("kind") in ("rescue_bat", "rescue_detour", "care") else None
 
-    for _, person in active:
-        if person.status == "passing":
-            # Use straight stretches with a pause at each end for a natural gait.
-            phase = (run.elapsed + person.identity * .72) % 12
-            if phase < 1.25 or 6 <= phase < 7.25:
-                person.moving = False
+    for key, person in active:
+        if person.infected or key in team or person.status not in ("passing","waiting","bitten","disguised"):
+            continue
+        if key == waiting_for_rescue or person.choice in ("abandoned","ward"):
+            continue
+        if run.outbreak and person.status != "disguised" and distance(person.position,run.position) < 825:
+            if flee_from_infected(run, person, enemies, dt, collides, 205):
                 continue
-            mark = Vector2(person.home) + (Vector2(45, 18) if phase < 6 else Vector2(-25, -10))
-            if collides(body(mark)) or not visible(person.position, mark, collides):
-                person.moving = False
-            elif distance(person.position, run.position) < 580:
-                follow(person, mark, 34, dt, collides)
+        if person.status == "disguised" and not key.startswith("contact_"):
+            continue
+        radius = 82 if key.startswith("passer_") else 48 if outdoors else 32
+        if person.kind == "stage_host" or key.startswith("enc_"):
+            radius = 28
+        stroll(run, key, person, dt, collides, radius)
 
-    for _, enemy in active:
+    for enemy_id, enemy in active:
         if not enemy.infected:
             continue
         if distance(enemy.position, run.position) > 680:
             continue
         actors = {"player": run.position}
-        actors.update({key: actor.position for key, actor in active if actor.status in ("joined", "waiting", "bitten") and not actor.infected})
-        speed, sight, windup, _ = KINDS.get(enemy.kind, KINDS["wanderer"])
+        actors.update({key: actor.position for key, actor in active
+                       if actor.status in ("joined", "waiting", "bitten", "holding") and not actor.infected})
+        speed, sight, windup, _ = KINDS.get(enemy.kind, KINDS["hunter"])
+        if battle:
+            sight*=battle.rules.hearing
+            if enemy.slow: speed*=.46
+        if enemy.stunned > 0:
+            enemy.stunned = max(0., enemy.stunned - dt)
+            enemy.moving = False
+            continue
+        gap_to_player = distance(enemy.position, run.position)
+        if enemy.concealed:
+            enemy.moving = False
+            if gap_to_player <= 99 and visible(enemy.position, run.position, collides):
+                enemy.concealed = False
+                enemy.reveal = .72
+                notices.append("hidden_reveal")
+            continue
+        if enemy.reveal > 0:
+            enemy.reveal = max(0., enemy.reveal - dt)
+            continue
         enemy.cooldown = max(0, enemy.cooldown - dt)
         enemy.alerted = max(0, enemy.alerted - dt)
         if enemy.windup > 0:
             enemy.windup = max(0, enemy.windup-dt)
             if not enemy.windup:
+                if enemy.throw_target:
+                    launch_projectile(run, enemy)
+                    enemy.throw_target = ()
+                    enemy.cooldown = 3.2
+                    continue
                 target = actors.get(enemy.target)
-                reach = 59 if enemy.kind == "brute" else 45
-                if target is not None and distance(enemy.position, target) < reach and visible(enemy.position, target, collides):
+                if target is not None and distance(enemy.position, target) < 45 and visible(enemy.position, target, collides):
                     if enemy.target == "player":
-                        run.death = "bite"
-                        return notices + ["bite"]
-                    victim = run.actors[enemy.target]
-                    if victim.status != "bitten":
-                        victim.status, victim.infection = "bitten", 8
-                        notices.append("infected")
+                        if battle:
+                            battle.hurt_player(23 if enemy.elite else 16,9)
+                            if run.patient_zero and not run.immunity_seen:
+                                run.immunity_seen=True
+                                notices.append("immunity_seen")
+                        elif event := run.expose_player("bite"):
+                            notices.append(event)
+                        if run.infection_until:
+                            return notices
+                    else:
+                        victim = run.actors[enemy.target]
+                        if victim.status != "bitten":
+                            victim.status, victim.infection = "bitten", INFECTION_SECONDS
+                            victim.flee_from, victim.flee_until = tuple(enemy.position), run.elapsed + 1.2
+                            notices.append("infected")
                 enemy.cooldown = 1.1
             continue
         if (run.lure_area == run.area and run.elapsed < run.lure_until and
@@ -748,44 +1614,60 @@ def simulate(run, dt, direction, sprinting, collides):
             enemy.chasing = False
             follow(enemy, run.lure_point, speed * ENEMY_SPEED, dt, collides)
             continue
-        target_id = min(actors, key=lambda key: distance(enemy.position, actors[key]))
-        target = actors[target_id]
-        gap = distance(enemy.position, target)
-        sound_sight = 95 if run.riding else 58 if sprinting else 0
-        radius = sight + (120 if enemy.alerted else 0)
-        if target_id == "player":
-            radius += sound_sight + (48 if run.lamp_on else 0)
-        was_chasing = enemy.chasing
-        enemy.chasing = gap < radius and visible(enemy.position, target, collides)
+        bait = [key for key, actor in active if key in actors and actor.bait_until > run.elapsed
+                and distance(enemy.position, actor.position) <= 155 and visible(enemy.position, actor.position, collides)]
+        radius = sight * weather.infected_vision + (120 if enemy.alerted else 0)
+        player_radius = max(radius, (sight + footstep) * weather.noise_range) if footstep else radius
+        target_id = ""
+        candidates = ((distance(enemy.position, actors[key]), key) for key in (bait or actors))
+        for gap, key in sorted(candidates, key=lambda candidate: candidate[0]):
+            if gap < (player_radius if key == "player" else radius) and visible(enemy.position, actors[key], collides):
+                target_id, target = key, actors[key]
+                break
+        enemy.chasing = bool(target_id)
         if enemy.chasing:
             enemy.target = target_id
             enemy.last_seen = target
-            enemy.linger = 6 if enemy.kind == "mimic" else 2.8
-        elif was_chasing and enemy.kind == "mimic":
-            notices.append("mimic_wait")
+            enemy.linger = 3.8 if enemy.kind == "stalker" else 2.8
+        elif footstep and gap_to_player < footstep * 1.35 * weather.noise_range:
+            enemy.target = "player"
+            enemy.last_seen = run.position
+            enemy.linger = 2.8
         enemy.moving = False
-        attack_range = 49 if enemy.kind == "brute" else 37
+        attack_range = 37
         if enemy.chasing and gap < attack_range and enemy.cooldown <= 0:
             enemy.target, enemy.windup = target_id, windup
             enemy.facing = facing(Vector2(target) - enemy.position)
             notices.append("warning")
+        elif (enemy.kind == "thrower" and enemy.chasing and target_id == "player"
+              and 95 < gap < 235 and enemy.cooldown <= 0):
+            enemy.throw_target = tuple(target)
+            enemy.windup = .76
+            enemy.facing = facing(Vector2(target) - enemy.position)
+            notices.append("throw_warning")
         elif enemy.chasing and enemy.cooldown <= 0:
-            if enemy.kind == "caller" and enemy.alerted == 0:
-                for _, other in active:
-                    if other.infected and distance(other.position, enemy.position) < 290:
-                        other.alerted = 6
-                notices.append("call")
+            if enemy.kind == "stalker" and 83 < gap < 123 and run.elapsed % 3 < 2:
+                continue
             burst = 1.33 if enemy.kind == "hunter" and 46 < gap < 122 else 1
-            if enemy.kind == "crawler" and 40 < gap < 85:
-                burst = 1.23
-            if outdoors and run.weather == "rain":
-                speed *= .92
-            follow(enemy, target, speed * burst * ENEMY_SPEED, dt, collides)
+            follow(enemy, target, speed * weather.infected_movement * burst * ENEMY_SPEED, dt, collides)
         elif not enemy.chasing and not enemy.cooldown:
+            if (enemy_id.startswith("mutation_phase_") and enemy.kind == "stalker"
+                    and outdoors and run.infection_phase == 3 and enemy.linger > 0):
+                trail_limit = min(340, gap_to_player + 60)
+                route = next((point for point in reversed(run.trail)
+                              if 24 < distance(enemy.position, point) < trail_limit
+                              and visible(enemy.position, point, collides)), None)
+                if route is not None:
+                    enemy.linger = max(0, enemy.linger - dt)
+                    follow(enemy, route, speed * ENEMY_SPEED, dt, collides)
+                    continue
             if enemy.linger > 0:
                 enemy.linger = max(0, enemy.linger - dt)
-                if enemy.kind != "mimic" and enemy.last_seen and distance(enemy.position, enemy.last_seen) > 26:
+                if enemy.last_seen and distance(enemy.position, enemy.last_seen) > 26:
                     follow(enemy, enemy.last_seen, speed * .65 * ENEMY_SPEED, dt, collides)
+                continue
+            if enemy.guard_door:
+                follow(enemy, enemy.home, 35, dt, collides)
                 continue
             phase = run.elapsed * .46 + enemy.home[0] * .063
             patrol = Vector2(enemy.home) + Vector2(math.cos(phase), math.sin(phase)) * 39

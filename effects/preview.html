@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>清華拾光｜戰鬥動畫</title>
+  <style>
+    *{box-sizing:border-box}body{margin:0;padding:clamp(18px,5vw,68px);background:#151d1e;color:#eee8d8;font:16px system-ui,"Microsoft JhengHei",sans-serif}
+    main{max-width:1080px;margin:auto}header{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:23px}
+    .skill-heading{margin:34px 0 14px}h1{font-size:clamp(24px,5vw,39px);margin:0}h2{font-size:18px;margin:0 0 5px}p{color:#b9c2b9;margin:0;font-size:14px}
+    button{border:1px solid #7e8271;border-radius:5px;padding:8px 19px;background:#293734;color:#eee8d8;font:inherit;cursor:pointer}
+    button:focus-visible{outline:2px solid #e8b360;outline-offset:2px}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(216px,1fr));gap:14px}
+    article{overflow:hidden;border:1px solid #54605a;border-radius:9px;background:#1d2928}
+    canvas{width:100%;display:block;aspect-ratio:1;background:radial-gradient(ellipse at 50% 56%,#344140,#192324 72%)}
+    article div{border-top:1px solid #41504b;padding:14px 15px 18px}
+  </style>
+</head>
+<body>
+<main>
+  <header><h1>清華拾光　戰鬥動畫</h1><button type="button">暫停</button></header>
+  <section aria-label="角色動畫">
+    <article><canvas width="256" height="256" data-effect="player" aria-label="金色雙層擊弧"></canvas><div><h2>玩家</h2><p>金色擊弧與碎光</p></div></article>
+    <article><canvas width="256" height="256" data-effect="voice" aria-label="紫色錄音波形與環波"></canvas><div><h2>錄音裡的回聲</h2><p>波形失真與擴散聲紋</p></div></article>
+    <article><canvas width="256" height="256" data-effect="rack" aria-label="琥珀色器材滑軌與火星"></canvas><div><h2>拖架的值班員</h2><p>器材滑軌與磨地火星</p></div></article>
+    <article><canvas width="256" height="256" data-effect="door" aria-label="紅色雙重斬痕與門框"></canvas><div><h2>守在接應區的人</h2><p>崩開的門框與雙段突進</p></div></article>
+  </section>
+<h2 class="skill-heading">玩家技能</h2>
+<section aria-label="玩家技能動畫">
+<article><canvas width="256" height="256" data-effect="skill_counter" aria-label="交叉反擊的金色刃線"></canvas><div><h2>擦身反擊</h2><p>交叉反擊的金色刃線</p></div></article>
+<article><canvas width="256" height="256" data-effect="skill_wall" aria-label="牆面回彈的冰藍軌跡"></canvas><div><h2>踩牆回身</h2><p>牆面回彈的冰藍軌跡</p></div></article>
+<article><canvas width="256" height="256" data-effect="skill_brace" aria-label="盾形架勢與震退波"></canvas><div><h2>蓄勢拆招</h2><p>盾形架勢與震退波</p></div></article>
+<article><canvas width="256" height="256" data-effect="skill_relay" aria-label="接續命中的琥珀節點"></canvas><div><h2>接力一擊</h2><p>接續命中的琥珀節點</p></div></article>
+<article><canvas width="256" height="256" data-effect="skill_pulse" aria-label="藍色電弧和多邊形環波"></canvas><div><h2>繼電脈衝</h2><p>藍色電弧和多邊形環波</p></div></article>
+<article><canvas width="256" height="256" data-effect="skill_zigzag" aria-label="兩段翡翠色殘影"></canvas><div><h2>折線衝刺</h2><p>兩段翡翠色殘影</p></div></article>
+<article><canvas width="256" height="256" data-effect="skill_slam" aria-label="朱紅裂紋和落地火星"></canvas><div><h2>落地震擊</h2><p>朱紅裂紋和落地火星</p></div></article>
+<article><canvas width="256" height="256" data-effect="skill_return" aria-label="紫色稜鏡折返的投射物"></canvas><div><h2>拋接反擲</h2><p>紫色稜鏡折返的投射物</p></div></article>
+<article><canvas width="256" height="256" data-effect="skill_latch" aria-label="闔合的門扇與黃銅火星"></canvas><div><h2>關門壓制</h2><p>闔合的門扇與黃銅火星</p></div></article>
+<article><canvas width="256" height="256" data-effect="skill_stalk" aria-label="貼地的綠色疾行刃痕"></canvas><div><h2>伏步突進</h2><p>貼地的綠色疾行刃痕</p></div></article>
+</section>
+</main>
+<script src="./boss-effects.js"></script>
+</body>
+</html>

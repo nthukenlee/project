@@ -5,8 +5,8 @@ $DataPath = Join-Path $ProjectRoot "data"
 $AssetsPath = Join-Path $ProjectRoot "assets"
 
 Set-Location -LiteralPath $ProjectRoot
-python -m PyInstaller --noconfirm --clean --onefile --windowed `
-  --name "NTHULastReport" `
+python -m PyInstaller --noconfirm --onefile --windowed `
+  --name "NTHUOutbreak" `
   --add-data "$DataPath;data" `
   --add-data "$AssetsPath;assets" `
   --distpath $OutputPath `
@@ -18,4 +18,4 @@ if ($LASTEXITCODE -ne 0) {
   throw "PyInstaller failed with exit code $LASTEXITCODE"
 }
 
-Write-Host "Built: $OutputPath\NTHULastReport.exe"
+Write-Host "Built: $OutputPath\NTHUOutbreak.exe"

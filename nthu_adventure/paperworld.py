@@ -2,19 +2,26 @@
 from __future__ import annotations
 import math
 import random
-import pygame
+from . import graphics as pygame
 from .constants import ROOT, TILE, WORLD_WIDTH, WORLD_HEIGHT, INTERNAL_WIDTH, INTERNAL_HEIGHT
 from .content import BUILDINGS, DORMS, ARCHITECTURE, LANDSCAPES, SCENERY_POINTS, ROADS, WATERS, ISLANDS, WALKWAYS, LAKE_FEATURES, SPORTS_FIELDS, MAIN_GATE_TILE, NPCS, tile_center
+from .content import OUTDOOR_STAGE
 from .geometry import pixel_points, smooth_path, smooth_polygon, stroke, distance_to_path
 from .architecture import tsinghua_lab, life_science_2
 from .character_art import figure
+from .game_theme import contact_shadow
+from .oblique import FIRST_FLOORS, draw_wall_window, exterior
+from .weather_art import draw_rain_impacts
 
 ASSETS = ROOT / "assets" / "painted"
 INK = (48, 58, 54)
 PAPER = (245, 242, 230)
 SAGE = (98, 125, 111)
+TREE_CELL = 64
+
+
 def load_image(name):
-    return pygame.image.load(str(ASSETS / name)).convert_alpha()
+    return pygame.image.load(str(ASSETS / name)).convert(32,pygame.SRCALPHA)
 
 def crop_cell(sheet, col, row, columns=2, rows=2):
     w, h = sheet.get_width() // columns, sheet.get_height() // rows
@@ -25,9 +32,9 @@ def crop_cell(sheet, col, row, columns=2, rows=2):
 class Characters:
     def __init__(self):
         self.cache = {}
+        self.sheets={}
+        self.player_run=None
         self.zombie_frames = {}
-        self.shadow = pygame.Surface((40, 12), pygame.SRCALPHA)
-        pygame.draw.ellipse(self.shadow, (27, 35, 32, 70), self.shadow.get_rect())
         bike_sheet=load_image("cyclists_spaced(1).png")
         frame_width=bike_sheet.get_width()//5
         frame_height=bike_sheet.get_height()//2
@@ -38,26 +45,199 @@ class Characters:
                 cell=cell.subsurface(cell.get_bounding_rect(min_alpha=80)).copy()
                 frames.append(pygame.transform.smoothscale(cell,(68,74)))
 
-    def sprite(self, facing, frame, appearance, *, preview=False):
-        key = (facing, frame, preview, tuple(sorted(appearance.items())))
+    def sprite(self, facing, frame, appearance, *, preview=False, crouching=False):
+        key = (facing, frame, preview, crouching, tuple(sorted(appearance.items())))
         if key not in self.cache:
-            source = figure(facing, frame, appearance)
+            source = figure(facing, frame, appearance, crouching=crouching)
             size = (135, 203) if preview else (45, 68)
             self.cache[key] = pygame.transform.smoothscale(source, size)
         return self.cache[key]
 
-    def draw(self, target, position, facing, moving, appearance, tick, scale=1, *, running=False, stride=None):
-        cadence = 73 if running else 106
+    def cell(self,name,row,column):
+        if name not in self.sheets:
+            sheet=load_image(name+".png")
+            self.sheets[name]=[[sheet.subsurface((round(x*sheet.get_width()/4)+2,round(y*sheet.get_height()/4)+3,
+                                      sheet.get_width()//4-5,sheet.get_height()//4-6))
+                                for x in range(4)] for y in range(4)]
+        return self.sheets[name][row][column]
+
+    def player(self, target, position, facing, moving, appearance, tick, scale, running, crouching):
+        run = self.player_run
+        gender = int(bool(appearance.get("gender")))
+        pose = run.pose if run else {}
+        age = run.clock - pose["start"] if pose else 0.
+        attacking = bool(pose) and age < pose["duration"]
+        x, y = position
+        height = 72 * scale
+        step = tick // (79 if running else 119)
+        contact_shadow(target, position, (45, 13), strength=171)
+        if attacking:
+            dx, dy = pose["d"]
+            facing = ("right" if dx > 0 else "left") if abs(dx) > abs(dy) else ("down" if dy > 0 else "up")
+            wind = pose["wind"]
+            progress = (age - wind) / (pose["duration"] - wind)
+            reach = -4 if progress < 0 else 10 * (1 - progress)
+            x += dx * reach
+            y += dy * reach
+        vertical = facing in ("up", "down")
+        sign = -1 if facing == "left" else 1
+        armed = run and run.state.outbreak and run.weapon == "bat" and not moving and not crouching
+        if vertical:
+            row = gender * 2 + int(facing == "up")
+            sheet = "players-vertical"
+            frame = (1, 0, 2, 0)[step % 4] if moving else 0
+            if attacking and pose.get("cast"):
+                frame = 1 if progress < .5 else 2
+            elif armed or attacking:
+                sheet = "bat-vertical"
+                frame = 0
+            height *= 1.055
+        else:
+            sheet = "players"
+            row = gender
+            frame = (1, 2, 1, 0)[step % 4] if moving else 0
+            if crouching:
+                frame = 3
+            if attacking and pose.get("cast"):
+                frame = 3 if progress < .16 else 2 if progress < .55 else 1
+            elif armed or attacking:
+                row += 2
+                frame = 0
+        if attacking and not pose.get("cast"):
+            frame = (0 if age < wind * .29 else 1) if progress < 0 else (2 if progress < .5 else 3)
+        elif moving and step % 2:
+            y -= 1.5
+        width = height
+        if vertical and crouching:
+            height *= .8
+        target.survivor(self.cell(sheet, row, frame), (x, y + 1.7 - height/2),
+                        (sign * width, height), appearance, row, frame, vertical=vertical)
+
+    @staticmethod
+    def civilian_look(actor):
+        roles = {"worker": 2, "technician": 2, "clerk": 3, "stranger": 0,
+                 "stage_host": 4, "witness": 1}
+        identity = getattr(actor, "identity", -1)
+        index = roles.get(actor.kind)
+        if index is None:
+            index = (1, 4, 5, 6, 7, 3, 0, 2)[max(0, identity) % 8]
+        return {"civilian": index, "shirt": index % 6, "gender": index % 2}
+
+    def civilian(self, target, position, facing, moving, appearance, tick, scale, running, stride):
+        variant = appearance.get("civilian", appearance.get("shirt", 0) % 8)
+        sheet = "campus-staff" if variant < 4 else "campus-students"
+        row = variant % 4
+        x, y = position
+        step = 0
+        if moving:
+            step = int(stride / 9) if stride is not None else tick // (77 if running else 124)
+        sign = -1 if facing == "left" else 1
+        if facing in ("up", "down"):
+            col = int(facing == "up")
+            sign = -1 if step % 4 >= 2 else 1
+        else:
+            col = 2 + int(step % 4 >= 2)
+        h = (70, 66, 69, 67, 71, 68, 67, 65)[variant] * scale
+        contact_shadow(target, position)
+        center = (x, y + 1 - h/2 - (step % 2)*1.6)
+        target.sprite(self.cell(sheet, row, col), center, (sign*h, h))
+
+    def infected(self,target,position,enemy,tick,direction):
+        boss=getattr(enemy,"boss","")
+        heavy=enemy.kind in ("armored","brute","crawler")
+        if boss:
+            row=("mimic","porter","zhe","spore").index(boss)
+            h=(105,124,109,118)[row]+(5 if enemy.phase==2 else 0)
+        else:
+            row=2 if heavy else 3 if enemy.kind in ("thrower","caller") else 1 if enemy.kind in ("hunter","stalker") else 0
+            h=(68,68,82,66)[row]+(7 if enemy.elite else 0)
+        facing = direction or enemy.facing
+        side = -1 if facing == "left" else 1
+        if boss and self.player_run:
+            side=1 if self.player_run.position.x>position[0] else -1
+        frame=(tick//(159 if heavy else 110))%2 if enemy.moving else 0
+        if enemy.windup:frame=2
+        elif getattr(enemy,"dash",0) or getattr(enemy,"rest",0)>.24 or .92<getattr(enemy,"cooldown",0)<=1.1:frame=3
+        x,y=position
+        recoil=getattr(enemy,"hit",0)
+        if not boss and hasattr(enemy,"hit_until") and self.player_run:
+            recoil=max(0,enemy.hit_until-self.player_run.state.elapsed-2.21)
+        if enemy.concealed:return
+        if enemy.stunned:frame=1
+        contact_shadow(target,(x,y),(int(h*.79),int(h*.23)),strength=167)
+        color=(255,165,131,255) if recoil else (130,210,255,255) if enemy.slow else (255,173,147,255) if boss and enemy.phase>1 else (255,255,255,255)
+        if frame==3:x+=side*h*.11
+        x-=side*recoil*38
+        sheet = "witnesses" if boss else "infected"
+        if not boss and facing in ("up", "down"):
+            sheet = "infected-vertical"
+            step = tick // (184 if heavy else 128) if enemy.moving and not enemy.stunned else 0
+            frame = (2 if facing == "up" else 0) + step % 2
+            y -= step % 2
+            if enemy.windup:
+                y += (1 if facing == "up" else -1) * 3
+            if getattr(enemy, "dash", 0):
+                y += (-1 if facing == "up" else 1) * h * .11
+        target.sprite(self.cell(sheet,row,frame),(x,y-h/2+1),(side*h,h),side*(recoil*65-6*bool(enemy.stunned)),color)
+
+    def draw(self, target, position, facing, moving, appearance, tick, scale=1, *, player=False, running=False, stride=None,
+             crouching=False):
+        if player and hasattr(target,"survivor"):
+            return self.player(target,position,facing,moving,appearance,tick,scale,running,crouching)
+        if hasattr(target, "survivor"):
+            return self.civilian(target, position, facing, moving, appearance, tick, scale, running, stride)
+        cadence = 157 if crouching else 73 if running else 106
         motion = int(stride / 7) if stride is not None else tick // cadence
         frame = 1 + motion % 8 if moving else 0
-        sprite = self.sprite(facing, frame, appearance)
+        sprite = self.sprite(facing, frame, appearance, crouching=crouching)
         if scale != 1:
-            sprite = pygame.transform.smoothscale(sprite, (round(sprite.get_width()*scale), round(sprite.get_height()*scale)))
+            sprite = pygame.transform.smoothscale(sprite, (round(sprite.get_width()*scale),
+                                                             round(sprite.get_height()*scale)))
         x, y = map(round, position)
-        target.blit(self.shadow, self.shadow.get_rect(center=(x, y)))
+        contact_shadow(target, (x, y))
         target.blit(sprite, sprite.get_rect(midbottom=(x, y)))
 
+    def draw_stage_host(self, target, position, tick, actor):
+        appearance = self.civilian_look(actor)
+        if actor.status != "passing" or hasattr(target, "survivor"):
+            self.draw(target, position, actor.facing, actor.moving, appearance, tick,
+                      running=bool(actor.flee_from), stride=actor.stride)
+            return
+        phase = tick * math.tau / 940
+        sway = math.sin(phase)
+        lift = 3 + abs(sway) * 7
+        facing = "down" if abs(sway) < .66 else "right" if sway > 0 else "left"
+        sprite = self.sprite(facing, 1 + tick // 117 % 8, appearance)
+        sprite = pygame.transform.rotozoom(sprite, sway * 12, 1)
+        x, y = position
+        contact_shadow(target, (x, y + 1))
+        target.blit(sprite, sprite.get_rect(midbottom=(round(x+9*sway), round(y-lift))))
+        note_x, note_y = round(x+23+4*sway), round(y-61-9*abs(sway))
+        color = (246, 197, 111)
+        pygame.draw.ellipse(target, color, (note_x-5, note_y, 7, 5))
+        pygame.draw.line(target, color, (note_x+1,note_y+2), (note_x+1,note_y-10), 2)
+        pygame.draw.line(target, color, (note_x+1,note_y-10), (note_x+7,note_y-7), 2)
+
+    def draw_collapsed_student(self, target, position):
+        if hasattr(target, "survivor"):
+            x, y = position
+            contact_shadow(target, (x, y-6), (65, 23))
+            target.sprite(self.cell("campus-staff",1,2), (x,y-11), (-66,66), 79)
+            return
+        appearance = {"shirt": 1, "hair_color": 0, "hair_style": 3}
+        sprite = pygame.transform.rotozoom(self.sprite("down", 0, appearance), -79, 1)
+        x, y = position
+        contact_shadow(target, (x, y-6), (65, 23))
+        target.blit(sprite, sprite.get_rect(center=(round(x), round(y-10))))
+
     def draw_bike(self, target, position, facing, moving, tick, appearance=None):
+        contact_shadow(target, position, (65, 18))
+        if facing in ("up","down") and hasattr(target,"survivor"):
+            x, y = position
+            pygame.draw.ellipse(target, INK, (x-4, y-31, 8, 31), 3)
+            pygame.draw.line(target, (177,180,164), (x-13,y-31), (x+13,y-31), 2)
+            self.player(target,(x,y-9),facing,moving,appearance,tick,.86,False,False)
+            return
         if appearance is None:
             frames = self.bike_right if facing == "right" else self.bike_left
             sprite = frames[tick // 150 % len(frames) if moving else 0]
@@ -92,6 +272,9 @@ class Characters:
             "armored": (1.39, 1.09, (104, 135, 126), 5, 1),
             "crawler": (1.66, .61, (137, 104, 143), 3, 1),
             "brute": (1.77, 1.32, (121, 104, 97), 2, 1),
+            "hidden": (1.12, .78, (102, 115, 94), 5, 0),
+            "stalker": (.86, 1.18, (99, 91, 121), 4, 3),
+            "thrower": (1.31, 1.07, (151, 121, 75), 2, 0),
         }
         sx, sy, tint, shirt, hair = proportions.get(variant, proportions["wanderer"])
         base = self.sprite(facing, frame, {"shirt": shirt, "hair_color": hair})
@@ -125,6 +308,13 @@ class Characters:
             elbow = (center + 13*edge, 33)
             pygame.draw.lines(sprite, (82, 73, 57), False, ((center + 4*edge, 22), elbow,
                               (center + (14 + frame)*edge, 40)), 4)
+        if variant == "thrower":
+            hand = (center + 14*edge, 8 if windup else 38)
+            pygame.draw.lines(sprite, (104, 82, 51), False, ((center+4*edge, 24),
+                              (center+12*edge, 20 if windup else 32), hand), 5)
+            pygame.draw.circle(sprite, (166, 144, 103), hand, 3)
+        if variant == "stalker":
+            pygame.draw.lines(sprite, (63, 56, 78), False, ((center-5, 9), (center, 5), (center+5, 9)), 3)
         if variant == "caller":
             pygame.draw.arc(sprite, (176, 128, 76), (center-5, 13, 11, 12), math.pi, math.tau, 2)
         elif variant in ("brute", "crawler", "armored"):
@@ -139,19 +329,56 @@ class Characters:
         lean = {"hunter": 9, "caller": -5, "crawler": 8, "mimic": 0, "brute": 3}.get(variant, 2)
         return pygame.transform.rotozoom(sprite, edge * (-14 if windup else stride_tilt - lean), 1)
 
-    def draw_zombie(self, target, position, enemy, tick):
+    def draw_zombie(self, target, position, enemy, tick, *, direction=None):
+        if hasattr(target,"sprite") and getattr(enemy,"boss","") in ("","mimic","porter","spore","zhe"):
+            return self.infected(target,position,enemy,tick,direction)
         variant = getattr(enemy, "kind", "wanderer")
         cadence = {"hunter": 126, "crawler": 111, "brute": 254, "mimic": 158}.get(variant, 212)
         frame = tick // cadence % 4 if enemy.moving else 0
-        key = (variant, enemy.facing, frame, bool(enemy.windup))
+        key = (variant, direction or enemy.facing, frame, bool(enemy.windup))
         if key not in self.zombie_frames:
             self.zombie_frames[key] = self.zombie_sprite(*key)
         sprite = self.zombie_frames[key]
+        if boss := getattr(enemy, "boss", ""):
+            boss_key = (*key, boss)
+            if boss_key not in self.zombie_frames:
+                body = pygame.transform.smoothscale_by(sprite, 1.34 if boss == "porter" else 1.23)
+                costume = pygame.Surface((body.get_width()+40, body.get_height()+10), pygame.SRCALPHA)
+                costume.blit(body, body.get_rect(midbottom=costume.get_rect().midbottom))
+                x, y = costume.get_width()//2, costume.get_height()
+                side = -1 if enemy.facing == "left" else 1
+                if boss == "spore":
+                    for dx,dy,r in ((-14,-61,9),(13,-50,7),(-6,-70,7),(18,-43,5),(-16,-44,5)):
+                        pygame.draw.circle(costume,(60,79,48),(x+dx,y+dy),r)
+                        pygame.draw.circle(costume,(154,174,84),(x+dx,y+dy-2),r-2)
+                        pygame.draw.circle(costume,(222,211,139),(x+dx-2,y+dy-4),2)
+                elif boss == "mimic":
+                    # A battered campus recorder with a loose microphone cable.
+                    px = x + 13*side
+                    pygame.draw.lines(costume, (58, 52, 68), False, ((x,y-46),(px,y-39),(px+6*side,y-28)), 2)
+                    pygame.draw.rect(costume, (47, 49, 54), (px-4,y-45,9,14), border_radius=2)
+                    pygame.draw.circle(costume, (217, 158, 162), (px,y-41), 2)
+                elif boss == "porter":
+                    pygame.draw.line(costume, (218, 156, 77), (x-10,y-53),(x+10,y-48), 4)
+                    px = x + 24*side
+                    pygame.draw.lines(costume, (105, 113, 110), True,
+                                      ((px-9,y-36),(px+12,y-45),(px+10,y-18),(px-7,y-11)), 3)
+                    pygame.draw.line(costume, (204, 177, 123), (px-8,y-24),(px+11,y-33), 2)
+                else:
+                    pygame.draw.lines(costume, (160, 125, 77), False, ((x-8,y-57),(x+3,y-41),(x+10,y-58)), 2)
+                    pygame.draw.rect(costume, (222, 210, 178), (x,y-43,7,9), border_radius=1)
+                self.zombie_frames[boss_key] = costume
+            sprite = self.zombie_frames[boss_key]
         x, y = map(round, position)
-        target.blit(self.shadow, self.shadow.get_rect(center=(x, y)))
-        if enemy.chasing or enemy.windup:
-            ring = (219, 106, 79) if enemy.windup else (142, 103, 76)
-            pygame.draw.ellipse(target, ring, (x - 22, y - 6, 44, 13), 2)
+        size = (58, 19) if variant in ("brute", "armored") else (47, 16)
+        contact_shadow(target, (x, y), size)
+        if getattr(enemy, "concealed", False):
+            sprite = pygame.transform.smoothscale(sprite, (sprite.get_width()+7, max(13, sprite.get_height()//3)))
+        elif getattr(enemy, "stunned", 0):
+            sprite = pygame.transform.rotozoom(sprite, -25, 1)
+        elif getattr(enemy, "reveal", 0):
+            rise = 1 - min(.55, enemy.reveal * .78)
+            sprite = pygame.transform.smoothscale(sprite, (sprite.get_width(), round(sprite.get_height()*rise)))
         target.blit(sprite, sprite.get_rect(midbottom=(x, y)))
 
 
@@ -159,6 +386,7 @@ class PaperWorld:
     def __init__(self):
         self.characters=Characters()
         self.collision_rects=[pygame.Rect(b["rect"].pixels()).inflate(4,4) for b in BUILDINGS]
+        self.tree_cells = {}
         self.water_shapes=[(spec,smooth_polygon(spec['points'])) for spec in WATERS]
         self.island_shapes=[(spec,smooth_polygon(spec['points'])) for spec in ISLANDS]
         self.paths=[(spec,pixel_points(spec['points'])) for spec in ROADS+WALKWAYS]
@@ -224,6 +452,7 @@ class PaperWorld:
         self.materials=[pygame.transform.smoothscale(crop_cell(materials,i%2,i//2),(256,256)) for i in range(4)]
         self.ground=pygame.Surface((WORLD_WIDTH,WORLD_HEIGHT))
         self.trees=[]
+        self.building_layers={}
         self._build()
 
     def _build(self):
@@ -252,6 +481,51 @@ class PaperWorld:
         for island in ISLANDS:
             if island.get('pavilion'): self._pavilion(pixel_points([island['center']])[0],21)
         for feature in LAKE_FEATURES: self._lake_feature(feature,rng)
+        baseball_center=(57*TILE,40*TILE)
+        baseball_radius=9*TILE
+        baseball_start=math.pi/2
+        baseball_stop=math.pi
+        baseball_points=[baseball_center]
+        for i in range(91):
+            angle=baseball_start+(baseball_stop-baseball_start)*i/90
+            baseball_points.append((
+                round(baseball_center[0]+baseball_radius*math.cos(angle)),
+                round(baseball_center[1]+baseball_radius*math.sin(angle)),
+            ))
+        pygame.draw.polygon(self.ground,(130,152,110),baseball_points)
+        # Keep the existing baselines and foul territory. Add a raked infield,
+        # batter's boxes, pitcher's mound, and scuffed chalk on the same footprint.
+        bx,by=baseball_center
+        clay=(169,121,88)
+        pygame.draw.rect(self.ground,clay,(bx-141,by-12,153,153),border_radius=17)
+        pygame.draw.rect(self.ground,(125,146,101),(bx-114,by+14,100,100),border_radius=17)
+        pygame.draw.circle(self.ground,clay,(bx-64,by+64),16)
+        grit=random.Random(415)
+        for _ in range(4200):
+            x,y=grit.randint(-288,0),grit.randint(0,288)
+            if x*x+y*y>288**2:continue
+            px,py=bx+x,by+y
+            color=self.ground.get_at((px,py))
+            lum=grit.randint(-16,13)
+            pygame.draw.line(self.ground,tuple(max(0,min(255,n+lum)) for n in color[:3]),(px,py),(px+grit.randrange(4),py))
+        for point in ((bx,by+128),(bx-128,by+128),(bx-128,by)):
+            pygame.draw.circle(self.ground,clay,point,17)
+            pygame.draw.rect(self.ground,(237,225,192),(point[0]-5,point[1]-5,10,10))
+        pygame.draw.circle(self.ground,clay,(bx,by),22)
+        for delta in (-13,5):
+            pygame.draw.rect(self.ground,(227,209,170),(bx+delta,by-5,9,19),1)
+        pygame.draw.line(self.ground,(236,225,202),(bx-67,by+61),(bx-61,by+67),3)
+        baseball_rect=(baseball_center[0]-baseball_radius,baseball_center[1]-baseball_radius,
+                       2*baseball_radius,2*baseball_radius)
+        pygame.draw.arc(self.ground,(237,232,211),baseball_rect,math.pi,math.pi*3/2,3)
+        pygame.draw.line(self.ground,(237,232,211),
+                         baseball_center,baseball_points[-1],3)
+        pygame.draw.line(self.ground,(237,232,211),
+                         baseball_center,(baseball_center[0],baseball_center[1]+baseball_radius),3)
+        pygame.draw.line(self.ground,(237,232,211),
+                         (53*TILE,40*TILE),(53*TILE,44*TILE),3)
+        pygame.draw.line(self.ground,(237,232,211),
+                         (53*TILE,44*TILE),(57*TILE,44*TILE),3)
         for field in SPORTS_FIELDS:
             rect=pygame.Rect(field.pixels())
             pygame.draw.rect(self.ground,(167,139,112),rect.inflate(10,10),border_radius=12)
@@ -259,10 +533,13 @@ class PaperWorld:
             pygame.draw.rect(self.ground,(237,232,211),rect.inflate(-20,-20),2)
             pygame.draw.line(self.ground,(237,232,211),(rect.centerx,rect.top+10),(rect.centerx,rect.bottom-10),2)
             pygame.draw.circle(self.ground,(237,232,211),rect.center,35,2)
+        self.draw_outdoor_stage()
         for building in BUILDINGS: self._building(building,rng)
         forbidden=list(self.collision_rects)
         forbidden += [pygame.Rect(b['rect'].pixels()).inflate(140,180) for b in BUILDINGS]
         forbidden += [pygame.Rect(v.pixels()).inflate(12,12) for v in SPORTS_FIELDS]
+        forbidden.append(pygame.Rect(OUTDOOR_STAGE.pixels()).inflate(110,120))
+        forbidden += [pygame.Rect(48*TILE,40*TILE,9*TILE,9*TILE)]
         forbidden += [pygame.Rect(round(self.door(b).x)-60,round(self.door(b).y)-15,120,120) for b in BUILDINGS]
         forbidden += [pygame.Rect(*tile_center(n['tile']),1,1).inflate(75,75) for n in NPCS]
         forbidden += [pygame.Rect(round(p['tile'][0]*TILE),round(p['tile'][1]*TILE),1,1).inflate(140,150) for p in LAKE_FEATURES]
@@ -278,6 +555,15 @@ class PaperWorld:
             h=rng.randrange(95,150); w=round(base.get_width()/base.get_height()*h)
             image=pygame.transform.smoothscale(base,(w,h))
             self.trees.append((x,y,image))
+        for x, y, image in self.trees:
+            contact_shadow(self.ground,(x+12,y-3),(image.get_width(),41),strength=95)
+            contact_shadow(self.ground,(x,y),(37,17),strength=145)
+            width = round(image.get_height() * .18)
+            trunk = pygame.Rect(x - width // 2, y - 10, width, 20)
+            for cell in self.tree_buckets(trunk):
+                self.tree_cells.setdefault(cell, []).append(trunk)
+        for rect,_,_ in self.building_layers.values():
+            contact_shadow(self.ground,(rect.centerx+14,rect.bottom-2),(rect.width+120,54),strength=107)
         self._entrance_details()
         self.minimap=pygame.transform.smoothscale(self.ground,(480,672))
         # Include symbolic foliage on the map without perspective or artwork UI.
@@ -302,6 +588,38 @@ class PaperWorld:
                     for x in range(bounds.left,bounds.right,48):
                         if mask.get_at((x,y)).r: pygame.draw.line(self.ground,(186,190,175),(x,y),(x+25,y),1)
             del mask
+
+    def draw_outdoor_stage(self):
+        rect = pygame.Rect(OUTDOOR_STAGE.pixels())
+        surface = self.ground
+        pygame.draw.rect(surface, (124, 132, 110), rect.move(2,3), border_radius=13)
+        pygame.draw.rect(surface, (173, 141, 121), rect, border_radius=13)
+        left, right = rect.left, rect.right
+        top, bottom = rect.top, rect.bottom
+        for y in range(top+8, bottom-6, 9):
+            pygame.draw.line(surface, (148, 121, 108), (left+7,y), (right-8,y))
+            for x in range(left+19+(y%2)*8,right-10,17):
+                pygame.draw.line(surface, (147,119,106), (x,y), (x,y+8))
+        platform = pygame.Rect(left+57, top+30, rect.width-109, 42)
+        pygame.draw.rect(surface, (119, 110, 98), platform.move(0,4), border_radius=3)
+        pygame.draw.rect(surface, (198, 182, 158), platform, border_radius=3)
+        pygame.draw.line(surface, (232, 214, 182), platform.topleft, platform.topright, 3)
+        for dy in (5,10):
+            pygame.draw.line(surface, (207, 188, 158), (platform.left+36,platform.top-dy),
+                             (platform.right-36,platform.top-dy), 3)
+        # The approach at the side is a ramp, with open paved space facing the food court.
+        pygame.draw.polygon(surface, (181, 171, 153),
+                            ((platform.right,platform.top+7),(right-16,top+20),
+                             (right-16,top+36),(platform.right,platform.top+26)))
+        for x in (left+21, right-24):
+            for y in (top+13, bottom-16):
+                pygame.draw.circle(surface, (106, 99, 81), (x,y), 9)
+                pygame.draw.circle(surface, (146, 158, 111), (x,y), 6)
+            bench_x = x-11
+            pygame.draw.rect(surface, (90, 78, 65), (bench_x,top+30,22,23), border_radius=3)
+            for offset in (0,5,10,15):
+                pygame.draw.line(surface, (171, 133, 97),
+                                 (bench_x+2,top+32+offset),(bench_x+20,top+32+offset), 2)
 
     def _entrance_details(self):
         # The north gate is an open green plaza with the book-shaped monument,
@@ -413,9 +731,27 @@ class PaperWorld:
 
     def _building(self,b,rng):
         rect=pygame.Rect(b["rect"].pixels())
+        if b.get("under_construction"):
+            self.draw_worksite(rect)
+            return
         pygame.draw.rect(self.ground,(204,200,179),(rect.left-3,rect.bottom-3,rect.width+6,12),border_radius=3)
         original=self.facades[b["id"]]
-        self.ground.blit(pygame.transform.smoothscale(original,rect.size),rect)
+        if b["id"] in FIRST_FLOORS:
+            silhouette = rect.inflate(0, 26).move(0,-13)
+            sprite = exterior(b["id"],original,silhouette.size)
+            faded = sprite.copy()
+            faded.set_alpha(135)
+            far=pygame.Vector2(27,17)
+            cast=pygame.Surface((rect.w+54,rect.h+60),pygame.SRCALPHA)
+            foot=pygame.Rect(4,5,rect.w,rect.h)
+            pygame.draw.polygon(cast,(22,32,34,71),(foot.topleft,foot.topright,far+foot.topright,far+foot.bottomright,far+foot.bottomleft,foot.bottomleft))
+            self.ground.blit(cast,(rect.x-4,rect.y-5))
+            shadow = pygame.Surface((rect.width+16,23),pygame.SRCALPHA)
+            pygame.draw.ellipse(shadow,(52,62,49,100),shadow.get_rect())
+            self.ground.blit(shadow,(rect.left-4,rect.bottom-19))
+            self.building_layers[b["id"]] = (silhouette, sprite, faded)
+        else:
+            self.ground.blit(pygame.transform.smoothscale(original,rect.size),rect)
         door=self.door(b)
         pygame.draw.rect(self.ground,(220,215,194),(door.x-27,rect.bottom-3,54,13))
         pygame.draw.line(self.ground,(174,171,153),(door.x-27,rect.bottom+4),(door.x+27,rect.bottom+4),1)
@@ -425,13 +761,57 @@ class PaperWorld:
             self._paint_path(points,23,rng)
             self.paths.append(({'width':23/TILE},points))
 
+    def draw_worksite(self, rect):
+        surface = self.ground
+        pygame.draw.rect(surface, (150, 133, 110), rect, border_radius=4)
+        slab = rect.inflate(-28,-38).move(0,-6)
+        pygame.draw.rect(surface, (104, 100, 94), slab.move(0,9))
+        pygame.draw.rect(surface, (157, 155, 146), slab)
+        for y in (slab.top+4, slab.centery, slab.bottom-4):
+            pygame.draw.line(surface, (112, 113, 105), (slab.left,y), (slab.right,y), 3)
+            for x in range(slab.left+8,slab.right,33):
+                pygame.draw.rect(surface, (95, 98, 92), (x-2,y-15,8,20))
+                pygame.draw.line(surface, (205, 204, 188), (x,y-15), (x,y+2), 3)
+                pygame.draw.line(surface, (110, 68, 52), (x+2,y-21), (x+2,y-13), 2)
+        for i in range(5):
+            step = pygame.Rect(rect.centerx-30+i*2, slab.bottom-13+i*4, 50-i*2, 4)
+            pygame.draw.rect(surface, (182-i*8, 178-i*8, 159-i*7), step)
+        fence = pygame.Rect(rect.left+2, rect.bottom-21, rect.width-4, 20)
+        pygame.draw.rect(surface, (76, 100, 88), fence)
+        pygame.draw.rect(surface, (106, 127, 111), rect, 2)
+        for x in range(fence.left+2, fence.right, 5):
+            pygame.draw.line(surface, (99, 117, 105), (x,fence.top+1), (x,fence.bottom-2))
+        pygame.draw.line(surface, (211, 165, 88), (fence.left,fence.top),(fence.right,fence.top), 2)
+        gate = pygame.Rect(rect.centerx-23,fence.top+3,46,16)
+        pygame.draw.rect(surface, (61, 69, 64), gate)
+        pygame.draw.line(surface, (214, 173, 88), gate.topleft, gate.bottomright, 2)
+        pygame.draw.line(surface, (214, 173, 88), gate.bottomleft, gate.topright, 2)
+
     def door(self,b):
         rect=pygame.Rect(b["rect"].pixels())
         return pygame.Vector2(rect.centerx,rect.bottom+17)
 
+    def facade_window_sill(self, key, world_x):
+        rect, sprite, _ = self.building_layers[key]
+        x = round(world_x - rect.x)
+        if not 15 <= x < rect.width - 15:
+            return None
+        for y in range(rect.height - 21, round(rect.height * .60), -3):
+            if all(sprite.get_at((sx, sy)).a > 190
+                   for sx in (x-14, x, x+14) for sy in (y-19, y-9, y+3)):
+                return rect.x + x, rect.y + y
+        return None
+
+    @staticmethod
+    def tree_buckets(rect):
+        for y in range(rect.top // TREE_CELL, (rect.bottom - 1) // TREE_CELL + 1):
+            for x in range(rect.left // TREE_CELL, (rect.right - 1) // TREE_CELL + 1):
+                yield x, y
+
     def collides(self,rect):
         if rect.left<10 or rect.top<10 or rect.right>WORLD_WIDTH-10 or rect.bottom>WORLD_HEIGHT-10: return True
         if any(rect.colliderect(r) for r in self.collision_rects): return True
+        if any(rect.collidelist(self.tree_cells.get(cell, ())) >= 0 for cell in self.tree_buckets(rect)): return True
         size=rect.size
         if size not in self.body_masks: self.body_masks[size]=pygame.Mask(size,fill=True)
         return self.water_mask.overlap(self.body_masks[size],rect.topleft) is not None
@@ -439,11 +819,25 @@ class PaperWorld:
     def camera_for(self,x,y):
         return pygame.Rect(max(0,min(WORLD_WIDTH-INTERNAL_WIDTH,round(x-INTERNAL_WIDTH/2))),max(0,min(WORLD_HEIGHT-INTERNAL_HEIGHT,round(y-INTERNAL_HEIGHT/2))),INTERNAL_WIDTH,INTERNAL_HEIGHT)
 
-    def draw_view(self,target,camera,actors,state,moving,tick,riding_bike=False,enemies=(),survivors=()):
-        target.blit(self.ground,(0,0),camera)
+    def draw_view(self,target,camera,actors,state,moving,tick,riding_bike=False,enemies=(),survivors=(), *,
+                  clear_view=False, windows=None, rain_strength=0):
+        if hasattr(target,"ground"): target.ground(self.ground,camera)
+        else: target.blit(self.ground,(0,0),camera)
+        if getattr(self,"underfoot",None):self.underfoot()
+        if rain_strength:
+            draw_rain_impacts(target, camera, self.water_mask, tick, rain_strength)
         layers=[]
+        for key, (rect, solid, faded) in self.building_layers.items():
+            if camera.colliderect(rect):
+                points = ((round(state.player_x)-rect.x, round(state.player_y)-rect.y-h) for h in (6, 23, 44))
+                local = solid.get_rect()
+                occludes = state.player_y < rect.bottom and any(
+                    local.collidepoint(point) and solid.get_at(point).a > 140 for point in points
+                )
+                layers.append((rect.bottom,"building",(key, rect, faded if occludes else solid)))
+        tree_view=camera.inflate(280,320)
         for x,y,image in self.trees:
-            if camera.inflate(200,200).collidepoint(x,y): layers.append((y,"tree",(x,y,image)))
+            if tree_view.collidepoint(x,y): layers.append((y,"tree",(x,y,image)))
         for actor in actors:
             x,y=tile_center(actor["tile"])
             if camera.inflate(100,100).collidepoint(x,y): layers.append((y,"npc",actor))
@@ -454,28 +848,53 @@ class PaperWorld:
             if camera.inflate(160,160).collidepoint(enemy.position):
                 layers.append((enemy.position[1],"zombie",enemy))
         layers.append((state.player_y,"player",None))
-        for _,kind,value in sorted(layers,key=lambda v:v[0]):
+        for _,kind,value in sorted(layers, key=lambda layer:layer[0]):
             if kind=="tree":
                 x,y,image=value
-                target.blit(image,(x-camera.x-image.get_width()/2,y-camera.y-image.get_height()+12))
+                rect = image.get_rect(midbottom=(x, y + 12))
+                player_x, player_y = round(state.player_x), round(state.player_y)
+                occludes = player_y <= y and any(
+                    rect.collidepoint(player_x, player_y - height)
+                    and image.get_at((player_x - rect.x, player_y - height - rect.y)).a > 120
+                    for height in (12, 35, 54)
+                )
+                if occludes:
+                    image.set_alpha(107)
+                target.blit(image, rect.move(-camera.x, -camera.y))
+                if occludes:
+                    image.set_alpha(255)
+            elif kind=="building":
+                key, rect, image = value
+                target.blit(image,rect.move(-camera.x,-camera.y))
+                if windows and key in windows:
+                    sill, status = windows[key]
+                    point = pygame.Vector2(sill) - camera.topleft
+                    draw_wall_window(target, point-(13, 0), point+(13, 0), status)
             elif kind=="zombie":
                 self.characters.draw_zombie(target,pygame.Vector2(value.position)-pygame.Vector2(camera.topleft),value,tick)
+            elif kind=="survivor" and value.kind=="stage_host":
+                self.characters.draw_stage_host(target, pygame.Vector2(value.position)-camera.topleft, tick, value)
+            elif kind=="survivor" and value.status=="collapsed":
+                self.characters.draw_collapsed_student(target, pygame.Vector2(value.position)-camera.topleft)
             else:
                 if kind=="player": x,y=state.player_x,state.player_y; appearance=state.appearance; facing=state.facing
                 elif kind=="survivor":
-                    x,y=value.position; identity=getattr(value,"identity",-1)
-                    n=identity+17 if identity>=0 else sum(map(ord,value.kind))
-                    appearance={"shirt":n%6,"hair_color":n%5,"skin":n%4,"hair_style":n%4,"gender":n%2}; facing=value.facing
+                    x,y=value.position
+                    appearance=self.characters.civilian_look(value)
+                    facing=value.facing
                 else:
-                    x,y=tile_center(value["tile"]); n=sum(map(ord,value["id"]))
-                    appearance={"shirt":n%6,"hair_color":n%5,"skin":n%4,"hair_style":n%4}; facing="down"
+                    x,y=tile_center(value["tile"])
+                    appearance={"civilian": sum(map(ord,value["id"])) % 8}
+                    facing="down"
                 if kind=="player" and riding_bike:
-                    bike_facing=facing if facing in ("left","right") else "right"
+                    bike_facing = facing
                     self.characters.draw_bike(target,(x-camera.x,y-camera.y),bike_facing,moving,tick,appearance)
                 else:
                     self.characters.draw(target,(x-camera.x,y-camera.y),facing,moving if kind=="player" else value.moving if kind=="survivor" else False,appearance,tick,
-                                         running=kind=="player" and getattr(state, "running", False),
-                                         stride=getattr(value, "stride", None) if kind=="survivor" else None)
+                                         player=kind=="player",running=(kind=="player" and getattr(state, "running", False)
+                                                  or kind=="survivor" and bool(getattr(value, "flee_from", ()))),
+                                         stride=getattr(value, "stride", None) if kind=="survivor" else None,
+                                         crouching=kind=="player" and getattr(state, "crouching", False))
         # Sparse restrained ripple motion, not floating pickup sparkles.
         for spec,points in self.water_shapes:
             water=pygame.Rect(min(x for x,y in points),min(y for x,y in points),1,1)

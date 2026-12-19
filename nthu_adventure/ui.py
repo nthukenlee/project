@@ -1,13 +1,18 @@
 from __future__ import annotations
 from dataclasses import dataclass
 import re
-import pygame
+from . import graphics as pygame
 
 INK=(42,57,51)
 PAPER=(247,244,234)
 MUTED=(105,116,104)
 GREEN=(68,98,85)
 LINE=(205,210,192)
+
+from functools import lru_cache
+@lru_cache(1024)
+def glyph(font,text,color):
+    return font.render(text,True,color)
 
 class FontBook:
     def __init__(self):
@@ -18,7 +23,7 @@ class FontBook:
         if key not in self.cache: self.cache[key]=pygame.font.Font(self.name,size); self.cache[key].set_bold(bold)
         return self.cache[key]
     def draw(self,target,text,pos,size=20,color=INK,bold=False,anchor='topleft'):
-        image=self.get(size,bold).render(str(text),True,color)
+        image=glyph(self.get(size,bold),str(text),tuple(color))
         rect=image.get_rect(); setattr(rect,anchor,pos); target.blit(image,rect); return rect
     def wrapped(self,text,size,width):
         lines=[]

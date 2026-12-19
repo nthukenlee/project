@@ -27,6 +27,9 @@ LAKE_POINTS = LAKE_FEATURES + [
 ] + [{"id":"west_entry","label":"lake.west_entry","tile":_layout["points"]["lake_entrance"]}]
 SPORTS_FIELDS = [RectSpec(*v) for v in _layout["sports_fields"]]
 BUILDINGS = [{**v, "rect": RectSpec(*v["rect"])} for v in _layout["buildings"]]
+CONSTRUCTION_SITES = {building["id"]: building for building in BUILDINGS if building.get("under_construction")}
+OUTDOOR_STAGE = RectSpec(*_layout["outdoor_stage"]["rect"])
+STAGE_HOST_TILE = tuple(_layout["outdoor_stage"]["host"])
 MAIN_GATE_TILE = tuple(_layout["points"]["main_gate"])
 LAKE_ENTRANCE_TILE = tuple(_layout["points"]["lake_entrance"])
 SPAWN_TILE = MAIN_GATE_TILE

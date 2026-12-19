@@ -24,3 +24,10 @@ Thumbs.db
 lakeside-gameplay-v*.png
 library-interior-v*.png
 lakeside-title-v*.png
+
+# Installed dependencies and per-player data
+vendor/
+saves/
+save_data.json
+profile.json
+run.json

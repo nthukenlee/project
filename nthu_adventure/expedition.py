@@ -5,18 +5,30 @@ import json
 from random import Random
 
 from .constants import DATA_DIR
+from .content import BUILDINGS, CONSTRUCTION_SITES
 
 DATA = json.loads((DATA_DIR / "expedition_events.json").read_text(encoding="utf-8"))
-ROOM_EVENTS = {key: tuple(events) for key, events in DATA["rooms"].items()}
-OUTDOOR_POINTS = DATA["outdoor"]
+DECISIONS = json.loads((DATA_DIR / "campus_decisions.json").read_text(encoding="utf-8"))
+ROOM_EVENTS = {key: tuple(events) for key, events in DECISIONS["rooms"].items()
+               if key not in CONSTRUCTION_SITES}
+OUTDOOR_POINTS = DECISIONS["outdoor"]
 OUTDOOR_CLUES = DATA["outdoor_clues"]
-EVENTS = DATA["events"]
+EVENTS = {**DATA["events"], **DECISIONS["events"]}
 MAIN_STEPS = ("manifest", "echo_log", "lock_log", "sealed")
 EXTRA_CLUES = ("marked_map", "arrival_times", "relay_tags", "empty_case", "torn_route", "return_tally")
 STORY_STEPS = MAIN_STEPS + EXTRA_CLUES
 MIN_ROUTE_STOPS, MAX_ROUTE_STOPS = 5, 8
 MIN_OUTDOOR_EVENTS, MAX_OUTDOOR_EVENTS = 8, 12
 OUTBREAK_SITES = ("lake", "lawn", "clock", "plaza")
+EVENT_POSITIONS = {
+    **{building["id"]: (building["rect"].x, building["rect"].y) for building in BUILDINGS},
+    **OUTDOOR_POINTS,
+}
+ACTIVITY_FAMILIES = {
+    "rest_cost": "shelter",
+    "list_check": "verify",
+    "verify_route": "verify",
+}
 
 
 def main_route(seed):
@@ -86,6 +98,12 @@ NAMES = (
     ("思妍", "Szu-Yen", "female"), ("昀庭", "Yun-Ting", "female"), ("沛岑", "Pei-Tsen", "female"),
     ("品珊", "Pin-Shan", "female"), ("宇捷", "Yu-Chieh", "male"), ("宥真", "You-Chen", "female"),
     ("逸翔", "Yi-Hsiang", "male"), ("秉文", "Ping-Wen", "male"),
+    ("昭寧", "Chao-Ning", "female"), ("思涵", "Szu-Han", "female"), ("以晴", "Yi-Ching", "female"),
+    ("采薇", "Tsai-Wei", "female"), ("沛慈", "Pei-Tzu", "female"), ("欣穎", "Hsin-Ying", "female"),
+    ("宛瑜", "Wan-Yu", "female"), ("庭安", "Ting-An", "female"), ("若昕", "Jo-Hsin", "female"),
+    ("紹恩", "Shao-En", "male"), ("思遠", "Szu-Yuan", "male"), ("彥廷", "Yen-Ting", "male"),
+    ("皓宇", "Hao-Yu", "male"), ("承禮", "Cheng-Li", "male"), ("博元", "Po-Yuan", "male"),
+    ("敬謙", "Ching-Chien", "male"), ("弘毅", "Hung-Yi", "male"), ("宜修", "Yi-Hsiu", "male"),
 )
 STOP_MINUTE = 17 * 60 + 45
 SIGNAL_MINUTE = 17 * 60 + 47
@@ -132,6 +150,8 @@ class Encounter:
         return Random(f"encounter-time/{seed}/{self.event}").randint(*span) if span else 0
 
     def name(self, language):
+        if self.event == "hidden_bite":
+            return "Ting-An" if language == "en" else "庭安"
         return NAMES[self.person][int(language == "en")]
 
     @property
@@ -141,28 +161,54 @@ class Encounter:
 
 def choose_events(seed, previous=None):
     rng = Random("campus-events/" + str(seed))
-    existing = dict(previous or {})
-    assignments = {}
-    types = Counter(event.activity for event in existing.values())
-    rooms = list(ROOM_EVENTS)
+    existing = {
+        key: event for key, event in (previous or {}).items()
+        if key not in CONSTRUCTION_SITES
+        and (event.event in DECISIONS["events"] or event.status == "resolved")
+        and (event.status != "unseen" or key not in ROOM_EVENTS or event.event in ROOM_EVENTS[key])
+    }
+    assignments = {key: event.event for key, event in existing.items()}
+    for area, variants in ROOM_EVENTS.items():
+        if len(variants) == 1:
+            assignments.setdefault(area, variants[0])
+
+    def family(event):
+        activity = EVENTS.get(event, {}).get("activity", event)
+        return ACTIVITY_FAMILIES.get(activity, activity)
+
+    counts = Counter(map(family, assignments.values()))
+
+    def weight(area, event):
+        activity = family(event)
+        x, y = EVENT_POSITIONS[area]
+        nearby = 0
+        for place, assigned in assignments.items():
+            if place not in EVENT_POSITIONS or family(assigned) != activity:
+                continue
+            other_x, other_y = EVENT_POSITIONS[place]
+            nearby += (x - other_x)**2 + (y - other_y)**2 <= 26**2
+        return 1 / ((1 + counts[activity]) * (1 + nearby))
+
+    rooms = [area for area in ROOM_EVENTS if area not in assignments]
     rng.shuffle(rooms)
     for area in rooms:
-        if area in existing:
-            continue
         variants = ROOM_EVENTS[area]
-        event = rng.choices(variants, weights=[1 / (1 + types[EVENTS[item]["activity"]]) for item in variants])[0]
+        event = rng.choices(variants, weights=[weight(area, item) for item in variants])[0]
         assignments[area] = event
-        types[EVENTS[event]["activity"]] += 1
-    outdoors = [key for key in existing if key in OUTDOOR_POINTS]
+        counts[family(event)] += 1
     outdoor_count = Random(f"outdoor-count/{seed}").randint(MIN_OUTDOOR_EVENTS, MAX_OUTDOOR_EVENTS)
-    if len(outdoors) < outdoor_count:
-        remaining = [key for key in OUTDOOR_POINTS if key not in outdoors]
-        outdoors.extend(rng.sample(remaining, outdoor_count - len(outdoors)))
-    assignments.update({event: event for event in outdoors})
+    remaining = [key for key in OUTDOOR_POINTS if key not in assignments]
+    existing_outdoors = len(OUTDOOR_POINTS) - len(remaining)
+    for _ in range(outdoor_count - existing_outdoors):
+        event = rng.choices(remaining, weights=[weight(key, key) for key in remaining])[0]
+        remaining.remove(event)
+        assignments[event] = event
+        counts[family(event)] += 1
     used = {event.person for event in existing.values()}
     available = [person for person in range(len(NAMES)) if person not in used]
     rng.shuffle(available)
     for key, event in assignments.items():
         if key not in existing:
-            existing[key] = Encounter(event, rng.choice(EVENTS[event]["roles"]), available.pop())
+            person = available.pop() if available else rng.randrange(len(NAMES))
+            existing[key] = Encounter(event, rng.choice(EVENTS[event]["roles"]), person)
     return existing
