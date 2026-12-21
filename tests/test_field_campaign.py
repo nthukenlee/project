@@ -109,6 +109,8 @@ class FieldTests(unittest.TestCase):
         r=g.field.run
         self.assertEqual(expected,r.choices)
         g.key(p.K_3)
+        g.key(p.K_RETURN)
+        g.update(.3)
         self.assertTrue(r.mods)
         self.assertEqual(g.store.load().combat_build["mods"],r.mods)
         g.store.save(g.run_state)

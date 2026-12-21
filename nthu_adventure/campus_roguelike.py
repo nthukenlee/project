@@ -150,7 +150,7 @@ EXTRA_STATE=("wave pending spawn_wait break_time boss_started boss_defeated cloc
 TYPES=dict(enemies=Enemy,shots=Shot,devices=Device,drops=Drop,effects=Effect)
 def checkpoint(run):
     data={k:getattr(run,k) for k in EXTRA_STATE}
-    data.update(pose=run.pose,swing=run.swing,build=snapshot(run),position=list(run.position),look=list(run.look),
+    data.update(choice_index=run.choice_index,pose=run.pose,swing=run.swing,build=snapshot(run),position=list(run.position),look=list(run.look),
                 committed_aim=list(run.committed_aim),rng=run.rng.getstate(),zones=run.zones)
     for k in TYPES:
         data[k]=[pack(o) for o in getattr(run,k)]
@@ -167,6 +167,7 @@ def restore(run,data):
     for s,indices in zip(run.shots,data.get("contacts",())):
         s.hit.update(run.enemies[i] for i in indices)
     run.zones=data["zones"]
+    run.choice_index=data.get("choice_index",-1)
     run.validate_offer()
     v,seq,g=data["rng"]
     run.rng.setstate((v,tuple(seq),g))
@@ -177,6 +178,7 @@ class Growth:
         self.rules=MODES.get(state.difficulty,MODES["normal"])
         self.mods={}
         self.offers_seen=0
+        self.choice_index=-1
         self.choices=[]
         self.zones=[]
         self.rush=0.
@@ -189,20 +191,40 @@ class Growth:
     @property
     def xp_target(self): return min(22,5+2*self.level)
 
+    @property
+    def dodge_cost(self):
+        return 22 if "light" in self.state.traits else 28
+
+    def dodge(self, direction):
+        if self.state.stamina < self.dodge_cost or self.heavy_windup or self.swing.get("heavy"):
+            return False
+        if not super().dodge(direction):
+            return False
+        self.state.stamina -= self.dodge_cost
+        if "stiff" in self.state.traits:
+            self.dodge_wait += .30
+        return True
+
     def hurt_player(self,damage,bite=0):
+        if self.state.creator:
+            return
         old=self.hp
+        if "frail" in self.state.traits:
+            damage *= 1.10
         super().hurt_player(damage*self.rules.damage,0 if self.state.patient_zero else bite*self.rules.damage)
         if self.hp<old: self.trauma=True
 
     def hurt_enemy(self,enemy,damage,force,color):
         alive=enemy.hp>0
+        if "fighter" in self.state.traits:
+            damage *= 1.12
         if self.state.weather=="fog" and self.state.area=="campus" and self.rng.random()<.2:
             damage*=1.55
         if enemy.boss=="porter" and enemy.phase==1: damage*=.82
         super().hurt_enemy(enemy,damage,force,color)
         if alive and damage>0:
             self.freeze=max(self.freeze,.024)
-            if "outbreak_hit" not in self.sfx:self.sfx.append("outbreak_hit")
+            if not self.active_skill and "outbreak_hit" not in self.sfx:self.sfx.append("outbreak_hit")
         if alive and enemy.hp<=0:
             xp=next((d for d in reversed(self.drops) if d.kind=="xp"),None)
             if xp:
@@ -227,6 +249,7 @@ class Growth:
             # The first choice must work on an ordinary infected in open space.
             new=[k for k in new if k not in ("wall","latch","return","relay")]
         rank=[k for k in owned if self.skills[k]<3]
+        self.choice_index=-1
         self.choices=[]
         for i in range(3):
             rarity=rng.choices([1,2,3],[64,29,7])[0]
@@ -272,6 +295,7 @@ class Growth:
             mods=self.mods.setdefault(key,{})
             mods[kind]=mods.get(kind,0)+tier
         self.status="battle"
+        self.choice_index=-1
         self.choices=[]
         self.offer=[]
 

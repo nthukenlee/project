@@ -15,6 +15,7 @@ from .outbreak_content import (
 )
 from .outbreak_run import FIELD, LIGHT_CONTROL, MEDICAL_EXIT, OutbreakRun, Progress, aim_at, close, direction_name
 from .survival import Actor, Run
+from . import vfx_and_ui as ui
 from .survival_ui import FIELD_MAP, campus_atlas, icon
 
 
@@ -107,6 +108,7 @@ class OutbreakMode:
         seed = seed if seed is not None else Random().getrandbits(64)
         weapon = "flag" if external else self.start_weapon
         self.run = OutbreakRun(seed, self.progress, external, weapon)
+        self.run.creator = self.game.profile.creator
         self.weather_state = Run(seed, tuple(self.game.slots.start), blackout=True, weather_kind="rain")
         self.run.status = "intro"
         self.game.scene = "outbreak"
@@ -170,9 +172,9 @@ class OutbreakMode:
                 self.game.sound("select")
             elif key in choices:
                 if not run.use_skill(choices.index(key), self.forward_point()):
-                    self.tell(self.t("技能冷卻中，或目前位置無法施放", "Skill on cooldown or outside its use range"))
+                    self.tell(self.t("技能冷卻中", "Skill on cooldown"))
                 else:
-                    self.game.sound("outbreak_skill")
+                    ui.audio(self.game, run)
             elif key in (pygame.K_q, pygame.K_f):
                 if not run.use_tool(int(key == pygame.K_f), aim):
                     self.tell(self.t("道具用完，或目前沒有可作用的目標", "Tool empty or no valid target"))
@@ -288,8 +290,9 @@ class OutbreakMode:
         run.step(dt, movement, self.forward_point(), sprint, crouch)
         self.weather_state.elapsed = run.clock
         self.weather_state.advance_weather()
-        if run.freeze > before + .01:
+        if run.freeze > before + .01 and not any(name.startswith("impact_") for name in run.sfx):
             self.game.sound("outbreak_hit")
+        ui.audio(self.game, run)
         if run.hp < health:
             self.game.sound("warning")
         if status != run.status and run.status in ("upgrade", "route", "decision", "boss_choice"):
@@ -575,7 +578,9 @@ class OutbreakMode:
     def draw_shot(self, surface, shot):
         direction = aim_at(shot.velocity)
         color = shot.tint
-        if shot.style in ("bed", "cart"):
+        if shot.style == "deflect":
+            ui.draw_deflect(self.game.combat.animation,surface,shot.point,shot.velocity)
+        elif shot.style in ("bed", "cart"):
             x, y = shot.point
             sprite = self.prop_sprite("bed" if shot.style == "bed" else "mat", 79, 40)
             if sprite:
@@ -618,7 +623,9 @@ class OutbreakMode:
         point, direction = effect.point, effect.direction
         alpha = max(15, round(245*(1-progress)))
         color = (*effect.color, alpha)
-        if effect.kind == "number":
+        if effect.kind.startswith("skill_"):
+            self.game.combat.animation.frame(surface,effect.kind,point,effect.size,progress,direction)
+        elif effect.kind == "number":
             self.word_on(surface, effect.text, point-(0,30+progress*24), 17, effect.color)
         elif effect.kind == "line":
             end = point+direction*effect.size

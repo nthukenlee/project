@@ -95,8 +95,9 @@ class FieldBattle(CampusBattle):
     def use_skill(self,index,point):
         if index<len(self.skill_order) and self.skill_order[index]=="return":
             for p in self.state.projectiles[:]:
-                if p.area!=self.state.area or self.position.distance_to(p.position)>125:continue
-                if self.skill_wait.get("return",0): return False
+                if p.area!=self.state.area or self.position.distance_to(p.position)>110+20*self.skills["return"]:continue
+                if self.status!="battle" or self.skill_wait.get("return",0): return False
+                if not self.line_clear(self.position,p.position):continue
                 self.shots.append(Shot(Vector2(p.position),Vector2(p.velocity),14,ui.RED,p.remaining,"hostile",False))
                 self.state.projectiles.remove(p)
         return super().use_skill(index,point)
@@ -121,6 +122,7 @@ class FieldCombat(StoryCombat):
         data=s.field_save
         r.regions=data.get("regions",{})
         r.clock=data.get("clock",0.)
+        r.choice_index=data.get("choice_index",-1)
         r.choices=data.get("choices",[])
         if r.choices:
             r.status="upgrade"
@@ -154,7 +156,7 @@ class FieldCombat(StoryCombat):
         r=self.run
         r.stash()
         state.combat_build=snapshot(r)
-        state.field_save=dict(regions=r.regions,clock=r.clock,pose=r.pose,swing=r.swing,choices=r.choices,rng=r.rng.getstate())
+        state.field_save=dict(regions=r.regions,clock=r.clock,pose=r.pose,swing=r.swing,choices=r.choices,choice_index=r.choice_index,rng=r.rng.getstate())
 
     def encounter(self,key):
         s=self.game.run_state
@@ -213,12 +215,6 @@ class FieldCombat(StoryCombat):
         self.game.unlocks.remember(self.run.skills)
         self.game.store.save(self.run.state)
 
-    def action(self,command):
-        if command.startswith("pick/"):
-            self.choose(int(command[-1]))
-        else:
-            super().action(command)
-
     def key(self,key):
         g,r=self.game,self.run
         s=r.state
@@ -227,7 +223,8 @@ class FieldCombat(StoryCombat):
             if key in (pg.K_ESCAPE,pg.K_k,pg.K_b):self.page=""
             return True
         if r.status=="upgrade":
-            if key in nums:self.choose(nums.index(key))
+            if key in nums:self.select_upgrade(nums.index(key))
+            elif key in (pg.K_RETURN,pg.K_KP_ENTER):self.confirm_upgrade()
             return True
         if key==pg.K_k:
             self.page="bag"
@@ -235,6 +232,9 @@ class FieldCombat(StoryCombat):
         if not s.outbreak or s.infection_until:return False
         r.sync(g)
         if key in (pg.K_f,pg.K_RETURN) and r.pickup and r.pickup in r.drops:
+            target = g.nearest()
+            if target and g.is_story_target(*target[:2]):
+                return False
             r.collect(r.pickup)
             return True
         if s.riding:return False
@@ -247,12 +247,12 @@ class FieldCombat(StoryCombat):
             if self.directed(skill=nums.index(key)):
                 ui.audio(g,r)
                 s.alarm+=3
-            else:self.message("技能冷卻中或施放條件未滿足","Skill unavailable or on cooldown")
+            else:self.message("技能冷卻中","Skill on cooldown")
         elif key==pg.K_SPACE:
             d=g.movement_input()[0]
             floor=g.first_floors.get(s.area)
             if floor:d=floor.move_direction(d)
-            if s.stamina>=12 and r.dodge(d or self.aim(g.mouse())-r.position):s.stamina-=12
+            r.dodge(d or g.attack_vector(s.facing))
         elif key in (pg.K_z,pg.K_x):
             r.use_tool(int(key==pg.K_x),self.aim(g.mouse()))
         elif key==pg.K_t:
@@ -289,7 +289,14 @@ class FieldCombat(StoryCombat):
         for d in r.devices:
             p=project(d.point)
             pg.draw.rect(self.canvas,ui.MINT,(p.x-18,p.y-7,36,9))
-        for shot in r.shots:pg.draw.circle(self.canvas,shot.tint,project(shot.point),5)
+        for shot in r.shots:
+            point = project(shot.point)
+            if not self.canvas.get_rect().inflate(100,100).collidepoint(point):
+                continue
+            if shot.style == "deflect":
+                ui.draw_deflect(self.animation,self.canvas,point,project(shot.point+shot.velocity)-point)
+            else:
+                pg.draw.circle(self.canvas,shot.tint,point,5)
         for e in r.effects:
             if e.kind in ("skill_frost","skill_slam","skill_pulse","skill_gravity","chalk","mend","skill_spores","ring"):continue
             p=project(e.point)
@@ -319,6 +326,9 @@ class FieldCombat(StoryCombat):
                 if floor:
                     p=floor.point(pos)
                     d=aim_at(p-floor.point(s.position))
+                elif s.area != "campus":
+                    p=Vector2(pos)
+                    d=aim_at(p-s.position)
                 else:
                     camera=g.world.camera_for(*s.position)
                     origin=Vector2(s.position)-camera.topleft

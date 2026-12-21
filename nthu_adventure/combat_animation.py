@@ -12,7 +12,7 @@ SIZE = 256
 COLUMNS = 6
 FRAMES = 24
 STILLS = ("disk", "lane")
-ANIMATIONS = ("chalk","mend","embers","skill_spores","player", "voice", "rack", "door", "dodge", "hit", *("skill_"+key for key in SKILLS))
+ANIMATIONS = ("deflect","chalk","mend","embers","skill_spores","player", "voice", "rack", "door", "dodge", "hit", *("skill_"+key for key in SKILLS))
 DIRECTORY = ROOT / "assets" / "boss_fx"
 
 

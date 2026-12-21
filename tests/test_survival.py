@@ -341,6 +341,8 @@ class LastReportTest(unittest.TestCase):
                             if step=="manifest":
                                 self.assertEqual(g.field.run.status,"upgrade")
                                 g.key(pygame.K_1)
+                                g.key(pygame.K_RETURN)
+                                g.update(.3)
                             if language == "en" and step == "echo_log":
                                 self.assertNotEqual(run.route, original_route)
                         else:
@@ -751,6 +753,8 @@ class LastReportTest(unittest.TestCase):
                 self.assertIs(game.store.load().event_progress["bandage_sent"], send)
                 self.assertEqual(game.field.run.status,"upgrade")
                 game.key(pygame.K_1)
+                game.key(pygame.K_RETURN)
+                game.update(.3)
                 area = self.enter_quarantine_finale(run, service=True)
                 game.draw((0, 0))
                 self.choose_quarantine_option("story_service_rescue")

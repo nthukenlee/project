@@ -96,6 +96,7 @@ class Enemy:
     rest: float = 0.
     second_dash: bool = False
     uid: str = ""
+    tell_duration: float = 0.
 
 
 @dataclass(eq=False)
@@ -111,6 +112,7 @@ class Shot:
     pierce: int = 0
     wait: float = 0.
     hit: set = field(default_factory=set)
+    skill: str = ""
 
 
 @dataclass
@@ -165,6 +167,8 @@ class Rescue:
 class OutbreakRun:
     roster=BOSSES
     def __init__(self, seed, progress, external=False, weapon="bat"):
+        self.sfx = []
+        self.active_skill = ""
         self.rng = Random(seed)
         self.seed = seed
         self.external = external
@@ -460,15 +464,38 @@ class OutbreakRun:
     def advance(self, position, direction, distance, size=11):
         return self.move(position, direction * distance, size)
 
+    def clear_distance(self, origin, heading, distance, size):
+        """Distance available along a straight path, without sliding."""
+        probes = max(1, ceil(distance / 4))
+        last = 0.
+        for index in range(1, probes + 1):
+            reach = distance * index / probes
+            point = origin + heading * reach
+            if self.bound(point) != point or self.blocked(point, size):
+                return last
+            last = reach
+        return distance
+
     def dodge(self, direction):
         if self.status != "battle" or self.dodge_wait > 0:
             return False
         heading = aim_at(direction, self.look)
         start = Vector2(self.position)
         reach = (136 if self.gold_feet else 105)*(1+self.stat("feet"))
-        self.position = self.advance(self.position, heading, reach*(.72 if self.case_carried else 1.))
+        reach *= .72 if self.case_carried else 1.
+        end = self.advance(start, heading, reach)
+        if start.distance_to(end) < reach * .38:
+            # Diagonal candidates slide along the obstruction when the direct route is blocked.
+            options = [end, *(self.advance(start, heading.rotate(angle), reach * .75)
+                              for angle in (-55, 55))]
+            end = max(options, key=start.distance_squared_to)
+        delta = end - start
+        if delta.length_squared() < 8**2:
+            return False
+        heading = delta.normalize()
+        self.position = end
         self.gold_feet = False
-        self.dodge_wait = 1.03
+        self.dodge_wait = 1.65
         self.safe = .32
         self.effect("dodge", start.lerp(self.position, .5), (100, 223, 236), .39, self.position.distance_to(start), heading)
         if any(close(start, enemy.position, 49) and enemy.windup > 0 for enemy in self.enemies):
@@ -523,7 +550,7 @@ class OutbreakRun:
             kills = self.kills
             self.strike(self.position, direction, 67 if heavy else 52, damage*.92, 45, color, cone=.18)
             if self.kills != kills:
-                self.dodge_wait = max(0., self.dodge_wait-.30)
+                self.bonus_counter = max(self.bonus_counter, 1.2)
         elif weapon == "pole":
             if heavy:
                 self.position = self.advance(self.position, direction, 87)
@@ -577,17 +604,40 @@ class OutbreakRun:
         name = self.skill_order[index]
         if self.skill_wait.get(name, 0) > 0:
             return False
+        self.active_skill = name
+        sound_index = len(self.sfx)
+        try:
+            cast = self._cast(index, point)
+        finally:
+            self.active_skill = ""
+        if cast:
+            self.sfx.insert(sound_index, "cast_" + name)
+            if not hasattr(self, "rules"):
+                direction = self.look
+                self.effect("skill_"+name,self.position,(200,229,249),.48,235,direction)
+        return cast
+
+    def hurt_with_skill(self, name, enemy, damage, force, color):
+        previous = self.active_skill
+        self.active_skill = name
+        try:
+            self.hurt_enemy(enemy, damage, force, color)
+        finally:
+            self.active_skill = previous
+
+    def _cast(self, index, point):
+        name = self.skill_order[index]
         direction = aim_at(Vector2(point)-self.position, self.look)
         rank = self.skills[name]
         power = (1+.23*(rank-1)) * (1+self.stat("head")+.07*self.tree.get("skill", 0))
         color = (118, 222, 251)
         origin = Vector2(self.position)
         if name == "wall":
-            if self.wall_rebound(origin) is None:
-                return False
-            self.position = self.advance(self.position, direction, 128 + rank*28)
-            self.strike(self.position, direction, 87+rank*10, 45*power, 140, color)
-            if rank == 3:
+            braced = self.wall_rebound(origin) is not None
+            reach = 128 + rank*28 if braced else 84 + rank*18
+            self.position = self.advance(origin, direction, reach)
+            self.strike(self.position, direction, 110+rank*10, (72 if braced else 58)*power, 140, color)
+            if braced and rank == 3:
                 self.strike(origin, direction, 83, 31*power, 94, color)
         elif name == "counter":
             self.position = self.advance(origin, direction.rotate(90), 51+rank*10)
@@ -595,24 +645,26 @@ class OutbreakRun:
             kills = self.kills
             self.strike(self.position, direction, 111, 44*power, 125, color, cone=-.32)
             if rank == 3 and self.kills > kills:
-                self.dodge_wait = 0.
+                self.safe = max(self.safe,.65)
         elif name == "brace":
-            self.safe = .50+rank*.10
-            hits = self.strike(origin, direction, 123, 41*power, 222, color, cone=-.1)
+            self.safe = .65+rank*.10
+            hits = self.strike(origin, direction, 123, 56*power, 222, color, cone=-.1)
             if hits and rank == 3:
                 self.bonus_counter = 4.
         elif name == "relay":
-            targets = [enemy for enemy in self.enemies if enemy.stunned and enemy.hp > 0 and close(origin, enemy.position, 200)
+            targets = [enemy for enemy in self.enemies if (enemy.stunned or enemy.marked) and enemy.hp > 0 and close(origin, enemy.position, 255)
                        and (enemy.position-origin).dot(direction) >= 0
                        and (not hasattr(self,"line_clear") or self.line_clear(origin,enemy.position))]
-            if not targets:
-                return False
-            target = min(targets, key=lambda enemy: origin.distance_squared_to(enemy.position))
-            heading = aim_at(target.position-origin)
-            self.position = self.advance(origin, heading, max(0., origin.distance_to(target.position)-30))
-            self.hurt_enemy(target, 55*power, direction*(260+rank*42), color)
-            if rank == 3:
-                self.strike(target.position, direction, 105, 33*power, 183, color, cone=.18)
+            if targets:
+                target = min(targets, key=lambda enemy: origin.distance_squared_to(enemy.position))
+                heading = aim_at(target.position-origin)
+                self.position = self.advance(origin, heading, max(0., origin.distance_to(target.position)-30))
+                self.hurt_enemy(target, 82*power, heading*(260+rank*42), color)
+                if rank == 3:
+                    self.strike(target.position, heading, 105, 33*power, 183, color, cone=.18)
+            else:
+                self.position = self.advance(origin, direction, 76+rank*18)
+                self.strike(self.position, direction, 106, 52*power, 180, color, cone=.15)
         elif name == "pulse":
             self.strike(origin, direction, 110+rank*24, 38*power, 121, color)
             for enemy in self.enemies:
@@ -638,26 +690,32 @@ class OutbreakRun:
             self.safe = .30
             self.strike(self.position, direction, 99+rank*11, 46*power, 144, color)
             if rank == 3:
-                self.shots.append(Shot(Vector2(self.position), direction*410, 38*power, color, .48, "shock", pierce=7))
+                self.shots.append(Shot(Vector2(self.position), direction*410, 38*power, color, .48, "shock", pierce=7, skill=name))
         elif name == "return":
-            projectiles = [shot for shot in self.shots if not shot.friendly and close(shot.point, origin, 110+rank*20)]
+            projectiles = [shot for shot in self.shots
+                           if not shot.friendly and close(shot.point, origin, 110+rank*20)
+                           and (not hasattr(self, "line_clear") or self.line_clear(origin, shot.point))]
             self.effect("ring", origin, color, .44, 130+rank*14)
             if not projectiles:
-                return False
+                self.shots.append(Shot(origin.copy(), direction * 510, (28+5*rank)*power,
+                                       (205,164,251), .42, "deflect", pierce=rank-1, skill=name))
             for shot in projectiles:
                 shot.friendly = True
-                shot.damage = (40 if rank == 3 else 30)*power
+                shot.damage = (78 if rank == 3 else 55)*power
                 shot.velocity = direction*650
                 shot.tint = color
                 shot.lifetime = 1.35
-                shot.pierce = rank-1
+                shot.pierce = rank
+                shot.style = "deflect"
+                shot.skill = name
         elif name == "latch":
             door = self.latch_door(origin)
-            if door is None or not close(door, origin, 200):
-                return False
-            self.strike(origin, direction, 100+rank*20, 49*power, 247, color, cone=-.3)
-            self.safe = .42
-            if rank == 3:
+            braced = (door is not None and close(door, origin, 240)
+                      and (not hasattr(self, "line_clear") or self.line_clear(origin, door)))
+            self.strike(origin, direction, (115 if braced else 94)+rank*20,
+                        (76 if braced else 57)*power, 247 if braced else 159, color, cone=-.3)
+            self.safe = .42 if braced else .31
+            if braced and rank == 3:
                 self.attack_wait = 0.
         else:
             self.position = self.advance(origin, direction, 113+rank*17)
@@ -750,6 +808,8 @@ class OutbreakRun:
         if enemy.boss and enemy.windup > .13:
             damage *= .8
         enemy.hp -= damage*(1.14 if enemy.marked > 0 else 1)
+        if self.active_skill:
+            self.sfx.append("impact_" + self.active_skill)
         enemy.hit = .14
         enemy.concealed = False
         enemy.force += force * (.17 if enemy.boss else 1.)
@@ -787,7 +847,7 @@ class OutbreakRun:
         self.drops.append(Drop("gear", Vector2(position) + (0, 10), quality, key))
 
     def hurt_player(self, damage, bite=0):
-        if self.safe > 0 or self.status != "battle":
+        if getattr(self,"creator",False) or self.safe > 0 or self.status != "battle":
             return
         if self.gold_vest and self.gear.get("body") == 3 and bite:
             self.gold_vest = False
@@ -1017,17 +1077,20 @@ class OutbreakRun:
         if enemy.dash > 0:
             enemy.moving = True
             speed = 474 if enemy.phase == 1 else 570
-            enemy.position = self.advance(enemy.position, enemy.dash_direction, speed*dt, 18)
-            if not enemy.dash_hit and close(enemy.position, self.position, 41):
+            requested = speed * min(dt, enemy.dash)
+            distance = self.clear_distance(enemy.position, enemy.dash_direction, requested, 18)
+            enemy.position += enemy.dash_direction * distance
+            if (not enemy.dash_hit and close(enemy.position, self.position, 41)
+                    and (not hasattr(self, "line_clear") or self.line_clear(enemy.position, self.position))):
                 self.hurt_player(21, 17)
                 enemy.dash_hit = True
-            enemy.dash = max(0., enemy.dash-dt)
+            enemy.dash = max(0., enemy.dash-dt) if distance == requested else 0.
             if not enemy.dash:
                 if enemy.second_dash:
                     enemy.second_dash = False
                     enemy.target = Vector2(self.position)
                     enemy.attack = "dash"
-                    enemy.windup = .44*(self.rules.tell if hasattr(self,"rules") else 1)
+                    enemy.tell_duration = enemy.windup = .44*(self.rules.tell if hasattr(self,"rules") else 1)
                 else:
                     enemy.rest = .65
                     enemy.cooldown = .64
@@ -1065,7 +1128,9 @@ class OutbreakRun:
             enemy.dash = .51 if name == "spot" else .41
             enemy.second_dash = name == "double"
             enemy.dash_hit = False
-            self.effect("line", enemy.position, color, .55, 251, direction)
+            reach = (474 if enemy.phase == 1 else 570) * enemy.dash
+            distance = self.clear_distance(enemy.position, direction, reach, 18)
+            self.effect("line", enemy.position, color, .55, distance, direction)
             return
         if name in ("sweep", "beds"):
             shifts = (-1, 1) if name == "beds" else (0,)
@@ -1110,8 +1175,12 @@ class OutbreakRun:
                         shot.velocity.y *= -1
                 else:
                     shot.lifetime = 0.
-            if not shot.friendly and hasattr(self,"line_clear") and self.blocked(sample,6):
-                shot.lifetime=0.
+            if (not shot.friendly and hasattr(self,"line_clear")) or shot.style == "deflect":
+                size = 18 if shot.style == "bed" else 6
+                delta = sample-shot.point
+                distance = delta.length()
+                if self.clear_distance(shot.point, aim_at(delta), distance, size) < distance:
+                    shot.lifetime = 0.
             if shot.friendly and shot.style not in ("cart", "shock") and self.blocked(sample, 4):
                 if shot.bounce:
                     shot.bounce -= 1
@@ -1138,7 +1207,11 @@ class OutbreakRun:
             if enemy.hp <= 0 or enemy in shot.hit or not close(enemy.position, shot.point, radius):
                 continue
             force = aim_at(shot.velocity)
-            self.hurt_enemy(enemy, shot.damage, force*(262 if shot.style == "cart" else 87), shot.tint)
+            impulse = force * (262 if shot.style == "cart" else 87)
+            if shot.skill:
+                self.hurt_with_skill(shot.skill, enemy, shot.damage, impulse, shot.tint)
+            else:
+                self.hurt_enemy(enemy, shot.damage, impulse, shot.tint)
             shot.hit.add(enemy)
             if shot.style == "chalk":
                 self.effect("ring", shot.point, (239, 221, 187), .55, 89)
@@ -1190,7 +1263,11 @@ class OutbreakRun:
                             enemy.stunned = .26
                 device.cooldown = .34
             elif device.kind == "pulse":
-                self.strike(device.point, device.direction, 114, 28, 118, (118, 222, 251))
+                self.active_skill = "pulse"
+                try:
+                    self.strike(device.point, device.direction, 114, 28, 118, (118, 222, 251))
+                finally:
+                    self.active_skill = ""
                 device.life = 0.
             elif device.kind == "barricade":
                 crowd = sum(close(enemy.position, device.point, 65) for enemy in self.enemies)
@@ -1247,6 +1324,7 @@ class OutbreakRun:
         start = Vector2(self.position)
         if movement.length_squared() > 0:
             pace = 289. if sprint else 126. if crouch else 226.
+            if hasattr(self,"state"): pace *= self.state.movement_factor
             if getattr(self,"rush",0)>0: pace*=1.45
             if self.case_carried:
                 pace *= .75

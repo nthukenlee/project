@@ -35,11 +35,22 @@ GRID_STEP = 24
 DIRECTIONS = ((GRID_STEP, 0), (-GRID_STEP, 0), (0, GRID_STEP), (0, -GRID_STEP))
 
 
+def danger_disk(enemy):
+    if enemy.attack=="pool":
+        return enemy.target, 104 if enemy.phase==1 else 130
+    if enemy.attack=="signal":
+        return enemy.target, 92 if enemy.phase==1 else 122
+    if enemy.attack in ("call","breach"):
+        return enemy.target,69
+    return enemy.position,65
+
+def tell_progress(enemy):
+    return 1.-enemy.windup/max(.001,enemy.windup,enemy.tell_duration or .8)
+
 class CampusBattle(Growth,OutbreakRun):
     roster=CAMPAIGN_BOSSES
     def __init__(self, state, key, progress, collision, entry, doors=()):
         self.prepare(state)
-        self.sfx=[]
         self.notice=("",0.)
         self.pose={}
         self.swing={}
@@ -104,7 +115,7 @@ class CampusBattle(Growth,OutbreakRun):
     def latch_door(self, origin):
         if self.doors:
             door = min(self.doors, key=origin.distance_squared_to)
-            if origin.distance_squared_to(door) <= 200**2:
+            if origin.distance_squared_to(door) <= 240**2:
                 return door
         return super().latch_door(origin)
 
@@ -188,10 +199,9 @@ class CampusBattle(Growth,OutbreakRun):
         return True
 
     def use_skill(self,index,point):
-        if not self._cast(index,point):return False
+        if not super().use_skill(index,point):return False
         self.swing={}
         self.pose=dict(start=self.clock,wind=.025,d=list(self.look),duration=.32,cast=True)
-        self.sfx.append("outbreak_skill")
         return True
 
     def _cast(self, index, point):
@@ -199,21 +209,20 @@ class CampusBattle(Growth,OutbreakRun):
             return False
         key = self.skill_order[index]
         if key in ui.EXTRA:
-            if self.status!="battle" or self.skill_wait.get(key,0)>0:return False
             return ui.cast(self,key,point)
         origin = Vector2(self.position)
         first_effect = len(self.effects)
-        if not super().use_skill(index, point):
+        if not super()._cast(index, point):
             return False
-        if key in ("zigzag", "stalk", "wall") and origin != self.position:
+        if key in ("zigzag", "stalk", "wall", "relay") and origin != self.position:
             direction = (self.position-origin).normalize()
-            center = origin.lerp(self.position, .5)
+            center = origin.lerp(self.position, .5) if key in ("zigzag","stalk") else self.position.copy()
         else:
             direction = Vector2(self.look)
             center = Vector2(self.position)
         self.effects[first_effect:] = [effect for effect in self.effects[first_effect:]
                                        if effect.kind in ("number", "sparks")]
-        radius={"latch":100+20*self.skills[key],"counter":111,"brace":123,"pulse":110+24*self.skills[key],"slam":99+11*self.skills[key]}.get(key,97)
+        radius={"latch":115+20*self.skills[key],"wall":110+10*self.skills[key],"return":110+20*self.skills[key],"counter":111,"brace":123,"pulse":110+24*self.skills[key],"slam":99+11*self.skills[key]}.get(key,97)
         self.effect("skill_"+key, center, (255, 230, 165), .49 if key!="pulse" else .69, radius*2.45, direction)
         self.skill_wait[key]*=.91**self.mods.get(key,{}).get("haste",0)
         return True
@@ -250,9 +259,8 @@ class CampusBattle(Growth,OutbreakRun):
 
     def pursuit_direction(self, origin, target):
         delta = target - origin
-        steps = max(1, ceil(delta.length() / 18))
-        if not self.nodes or all(not self.blocked(origin.lerp(target, step / steps), 21)
-                                 for step in range(1, steps + 1)):
+        distance = delta.length()
+        if not self.nodes or self.clear_distance(origin, aim_at(delta), distance, 21) >= distance:
             return aim_at(delta)
         endpoint = self.nearest_node(target)
         if endpoint != self.path_target:
@@ -266,8 +274,19 @@ class CampusBattle(Growth,OutbreakRun):
                         self.paths[neighbor] = point
                         queue.append(neighbor)
         source = self.nearest_node(origin)
-        waypoint = self.paths[source] if origin.distance_squared_to(source) <= 12**2 else source
-        return aim_at(Vector2(waypoint) - origin, aim_at(delta))
+        candidates = (source, self.paths[source], *self.links_by_point[source])
+        reachable = []
+        for point in dict.fromkeys(candidates):
+            offset = Vector2(point) - origin
+            distance = offset.length()
+            if distance > 2 and self.clear_distance(origin, aim_at(offset), distance, 21) >= distance:
+                reachable.append(point)
+        waypoint = self.paths[source]
+        if reachable:
+            if waypoint not in reachable:
+                waypoint = min(reachable, key=Vector2(self.paths[source]).distance_squared_to)
+            return aim_at(Vector2(waypoint) - origin, aim_at(delta))
+        return aim_at(delta)
 
     def spawn_position(self):
         if not self.nodes:
@@ -300,22 +319,22 @@ class CampusBattle(Growth,OutbreakRun):
         enemy.pattern += 1
         enemy.target = Vector2(self.position)
         enemy.facing = direction_name(enemy.target-enemy.position)
-        enemy.windup = self.rules.tell*{"pool":1.05,"signal": .94, "rack": .9, "breach": .8, "double": .72}.get(enemy.attack, .66)
+        enemy.tell_duration = enemy.windup = self.rules.tell*{"pool":1.05,"signal": .94, "rack": .9, "breach": .8, "double": .72}.get(enemy.attack, .66)
 
     def rack_lanes(self, enemy):
         return [self.sweep_origin(enemy, shift) for shift in ((-1, 1) if enemy.phase == 1 else (-1, 0, 1))]
 
     def boss_attack(self, enemy):
         self.sfx.append("tell_"+enemy.boss)
+        center, radius = danger_disk(enemy)
+        self.effect("impact",center,BOSS_COLORS[enemy.boss],.47,radius*2.65)
         self.shock=(enemy.target.copy(),aim_at(enemy.target-enemy.position))
         if enemy.attack=="pool":
-            radius=104 if enemy.phase==1 else 130
             self.zones.append(dict(key="spores",p=list(enemy.target),age=0,life=4.2,tick=0,r=radius,power=1))
             self.effect("skill_spores",enemy.target,BOSS_COLORS["spore"],1.2,radius*2.4)
             enemy.rest,enemy.cooldown=.57,.82
         elif enemy.attack == "signal":
             tone = BOSS_COLORS["mimic"]
-            radius = 92 if enemy.phase == 1 else 122
             self.effect("signal", enemy.target, tone, .58, radius)
             if self.position.distance_to(enemy.target) <= radius and self.line_clear(enemy.target,self.position):
                 self.hurt_player(18, 9)
@@ -367,6 +386,9 @@ class StoryCombat:
         self.game = game
         self.run = None
         self.camera = self.floor = None
+        self.battle_room = None
+        self.battle_cover = ()
+        self.battle_closed = ()
         self.offset = Vector2()
         self.animation = CombatAnimation()
         self.cutin = 0.
@@ -400,18 +422,24 @@ class StoryCombat:
         return self.floor.point(point) if self.floor is not None else Vector2(point) - self.offset
 
     def collides(self, rect):
-        if self.floor is None:
-            return self.game.collides(rect.move(self.offset))
-        point = self.to_world(rect.center)
-        width = max(10, round(rect.width / self.floor.scale))
-        height = max(12, round(rect.height / self.floor.scale))
-        body = pygame.Rect(0, 0, width, height)
-        body.center = point
-        return self.game.collides(body)
+        if self.battle_room is None:
+            return self.game.world.collides(rect.move(self.offset))
+        if self.floor:
+            point = self.to_world(rect.center)
+            up = self.to_world((rect.centerx,rect.top))-point
+            side = self.to_world((rect.left,rect.centery))-point
+            rect = pygame.Rect(0,0,max(6,round(2*(abs(up.x)+abs(side.x)))),
+                                     max(6,round(2*(abs(up.y)+abs(side.y)))))
+            rect.center = point
+        return (self.battle_room.hit(rect,combat_cover=self.battle_cover)
+                or any(section.bounds.colliderect(rect) for section in self.battle_closed))
 
     def start(self, key, action=""):
         state = self.game.run_state
         if key in state.cleared_fights:
+            if state.pending_fight == key:
+                state.pending_fight = state.fight_action = ""
+                state.boss_save = {}
             return False
         if key not in FIGHTS:
             self.game.field.encounter(key)
@@ -421,6 +449,13 @@ class StoryCombat:
         self.camera = self.game.world.camera_for(*state.position) if state.area == "campus" else None
         self.offset = Vector2(self.camera.topleft) if self.camera is not None else Vector2()
         self.floor = self.game.first_floors.get(state.area)
+        self.battle_room = self.game.rooms.get(state.area)
+        self.battle_closed = self.game.closed_sections()
+        self.battle_cover = ()
+        if self.battle_room:
+            if "furniture" not in plan:
+                plan["furniture"] = [] if "cover" in plan else self.battle_room.battle_cover(state.position,self.battle_closed)
+            self.battle_cover = tuple(pygame.Rect(rect) for rect in plan["furniture"])
         if state.area == "campus":
             doors = [point for point in self.game.slots.doors.values() if self.camera.collidepoint(point)]
         else:
@@ -444,6 +479,7 @@ class StoryCombat:
         state.pending_fight, state.fight_action = key, action
         self.walk_facing = state.facing
         self.game.scene = "combat"
+        self.game.buttons.clear()
         self.animation.load()
         self.cutin = 0.
         self.cutin_phase = state.boss_save.get("cutin_phase",0)
@@ -491,6 +527,7 @@ class StoryCombat:
             self.game.sound("quest")
         self.game.store.save(state)
         self.run = None
+        self.game.buttons.clear()
 
     def movement(self):
         keys = self.game.desktop.keys if self.game.desktop else pygame.key.get_pressed()
@@ -511,11 +548,11 @@ class StoryCombat:
         if run.status in ("result","cleared"):
             self.finish()
             return
-        if self.page or run.status != "battle":
-            return
+        if self.page:return
         if self.cutin > 0:
             self.cutin = max(0, self.cutin-dt)
             return
+        if run.status!="battle":return
         move, running, crouching = self.movement()
         if move:
             self.walk_facing = direction_name(move)
@@ -527,7 +564,8 @@ class StoryCombat:
             if left or right:
                 self.directed(heavy=right)
         running=running and self.game.run_state.stamina>2
-        self.game.run_state.stamina=max(0,min(100,self.game.run_state.stamina+dt*(-15 if running and move else 10)))
+        recovery=0 if run.dodge_wait>.85 else 10*run.state.stamina_gain
+        run.state.stamina=max(0,min(100,run.state.stamina+dt*(-15 if running and move else recovery)))
         run.step(dt, move, aim, running, crouching)
         ui.audio(self.game,run)
         if run.status=="upgrade" or int(run.clock/8)!=int((run.clock-dt)/8):self.game.store.save(self.game.run_state)
@@ -538,6 +576,8 @@ class StoryCombat:
         if run.hp < health:
             self.game.sound("warning")
         boss = next((enemy for enemy in run.enemies if enemy.boss), None)
+        # A pending draft must be confirmed before a phase transition can detach this battle.
+        if run.status=="upgrade":return
         if boss and boss.phase > self.cutin_phase:
             self.game.run_state.boss_plan["phase"]=boss.phase
             if boss.phase==2 and self.game.director.retreat(run,boss):return
@@ -571,17 +611,18 @@ class StoryCombat:
             numbers = (pygame.K_1, pygame.K_2, pygame.K_3)
             if run.status == "upgrade":
                 if key in numbers:
-                    run.choose(numbers.index(key))
-                    self.game.unlocks.remember(run.skills)
-                    self.game.store.save(self.game.run_state)
+                    self.select_upgrade(numbers.index(key))
+                elif key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                    self.confirm_upgrade()
                 return
             if key == pygame.K_b:
                 self.page = "bag"
             elif key == pygame.K_SPACE:
                 move, _, _ = self.movement()
-                run.dodge(move or self.aim(self.game.mouse())-run.position)
+                run.dodge(move or Vector2(FACING[self.facing]))
             elif key in (pygame.K_q,pygame.K_e,pygame.K_c):
-                self.directed(skill=(pygame.K_q,pygame.K_e,pygame.K_c).index(key))
+                if self.directed(skill=(pygame.K_q,pygame.K_e,pygame.K_c).index(key)):
+                    ui.audio(self.game,run)
             elif key in (pygame.K_z, pygame.K_x):
                 run.use_tool(int(key == pygame.K_x), self.aim(self.game.mouse()))
             elif key in (pygame.K_f, pygame.K_RETURN):
@@ -601,6 +642,29 @@ class StoryCombat:
         if not self.page and not self.cutin and FIELD.collidepoint(mouse):
             self.directed(heavy=button == 3)
 
+    def select_upgrade(self, index):
+        r=self.run
+        if r.status=="upgrade" and 0<=index<len(r.choices):
+            r.choice_index=index
+            self.game.store.save(self.game.run_state)
+
+    def choose(self,index):
+        self.run.choose(index)
+        self.game.unlocks.remember(self.run.skills)
+        self.game.store.save(self.game.run_state)
+
+    def confirm_upgrade(self):
+        from types import SimpleNamespace
+        r=self.run
+        if r.status!="upgrade" or not 0<=r.choice_index<len(r.choices):
+            return
+        preview=SimpleNamespace(state=r.state,choices=list(r.choices),skills=dict(r.skills),choice_index=r.choice_index)
+        self.choose(r.choice_index)
+        self.game.buttons.clear()
+        if self.game.desktop:
+            self.game.desktop.buttons[:]=[False]*3
+        self.game.upgrade_fade=(self,preview,.26)
+
     def action(self, command):
         verb, _, value = command.partition("/")
         if verb in ("pause", "bag", "resume"):
@@ -609,9 +673,9 @@ class StoryCombat:
             self.game.action("title")
             self.run = None
         elif verb == "pick":
-            self.run.choose(int(value))
-            self.game.unlocks.remember(self.run.skills)
-            self.game.store.save(self.game.run_state)
+            self.select_upgrade(int(value))
+        elif verb == "confirm_pick":
+            self.confirm_upgrade()
         elif verb == "tab":
             self.tab, self.selection = value, ""
         elif verb == "select":
@@ -641,7 +705,7 @@ class StoryCombat:
             self.game.world.draw_view(self.canvas, self.camera, (), player, run.moving, tick, enemies=enemies)
             self.game.world.underfoot=None
         else:
-            self.game.draw_interior(self.floor, tick, self.game.closed_sections(), lighting=False, combat=self)
+            self.game.draw_interior(self.floor, tick, self.battle_closed, lighting=False, combat=self)
         plan=state.boss_plan
         draw_cover(self.canvas,run.props,not outdoors,plan.get("material","road"))
         if plan.get("kit"):
@@ -660,11 +724,12 @@ class StoryCombat:
         self.draw_hud(mouse)
         if self.page == "pause":
             self.game.shade()
-            self.game.panel((406, 207, 468, 276), INK)
+            self.game.panel((406, 207, 468, 326), INK)
             self.game.words(self.t("暫停", "Paused"), (640, 240), 28, PAPER, True, "center")
             self.button((442, 283, 396, 48), self.t("繼續戰鬥", "Resume fight"), "resume", mouse, accent=True)
             self.button((442, 349, 396, 48), self.t("儲存並回到首頁", "Save and return to title"), "title", mouse)
-            self.game.words(self.t("讀檔後從目前戰況繼續", "Resume from this moment"), (640, 435),
+            self.game.button((442,412,396,48),self.game.tr("ui.settings"),"settings",mouse)
+            self.game.words(self.t("讀檔後從目前戰況繼續", "Resume from this moment"), (640,493),
                             16, MUTED, False, "center")
         elif self.page == "bag":
             self.draw_bag(mouse)
@@ -722,19 +787,36 @@ class StoryCombat:
             tone = BOSS_COLORS[enemy.boss]
             point = enemy.position
             direction = aim_at(enemy.target-point)
-            if enemy.attack in ("dash", "double", "spot"):
-                distance = max(1, point.distance_to(run.advance(point, direction, 235, 18)))
-                self.animation.cue(self.canvas, "lane", point, (ceil(distance), 80), tone, direction)
-            elif enemy.attack in ("sweep", "beds", "rack"):
-                lanes = run.rack_lanes(enemy) if enemy.attack == "rack" else [run.sweep_origin(enemy, 0)]
-                for origin, heading in lanes:
-                    self.animation.cue(self.canvas, "lane", origin, (280, 48), tone, heading)
+            progress=tell_progress(enemy)
+            def lane(origin,heading,length,width):
+                if self.game.desktop:
+                    self.canvas.warning(6,origin+heading*length*.5,(length,width),tone,progress,heading.as_polar()[1])
+                else:
+                    self.animation.cue(self.canvas,"lane",origin,(ceil(length),width),tone,heading)
+            if enemy.attack in ("dash","double","spot"):
+                reach=(.51 if enemy.attack=="spot" else .41)*(474 if enemy.phase==1 else 570)
+                distance = run.clear_distance(point,direction,reach,18)
+                if distance > 2:
+                    lane(point,direction,distance,82)
+            elif enemy.attack in ("sweep","beds","rack"):
+                lanes=run.rack_lanes(enemy) if enemy.attack=="rack" else [
+                    run.sweep_origin(enemy,i) for i in ((-1,1) if enemy.attack=="beds" else (0,))]
+                length=.78*(430+58*enemy.phase) if enemy.attack=="rack" else 2.8*(539 if enemy.phase==2 else 434)
+                for origin,heading in lanes:
+                    distance = run.clear_distance(origin,heading,length,18)
+                    if distance > 2:
+                        lane(origin,heading,distance,68)
             else:
-                targeted = enemy.attack in ("call", "breach", "signal","pool")
-                radius = (122 if enemy.phase == 2 else 92) if enemy.attack == "signal" else 69 if targeted else 65
-                if enemy.attack=="pool": radius=104 if enemy.phase==1 else 130
-                center = enemy.target if targeted else point
-                self.animation.cue(self.canvas, "disk", center, (radius*2, radius*2), tone)
+                center,radius=danger_disk(enemy)
+                if self.game.desktop:
+                    if enemy.attack=="ring":
+                        n=6 if enemy.phase==1 else 9
+                        for i in range(n):
+                            ray=direction.rotate(i*360/n)
+                            lane(center+ray*radius,ray,158,22)
+                    self.canvas.warning(5,center,(radius*2,radius*2),tone,progress)
+                else:
+                    self.animation.cue(self.canvas,"disk",center,(radius*2,radius*2),tone)
 
         for enemy in run.enemies:
             p=enemy.position
@@ -750,14 +832,23 @@ class StoryCombat:
             span = 3 if drop.kind in ("xp", "scrap") else 7
             pygame.draw.polygon(self.canvas, color, ((x,y-span),(x+span,y),(x,y+span),(x-span,y)))
         for shot in run.shots:
-            if shot.style == "bed":
+            if shot.style == "deflect":
+                ui.draw_deflect(self.animation, self.canvas, shot.point, shot.velocity)
+            elif shot.style == "bed":
                 self.animation.frame(self.canvas, "rack", shot.point, 95, .31, aim_at(shot.velocity))
             else:
-                pygame.draw.circle(self.canvas, shot.tint, shot.point, 5)
+                if not shot.friendly:
+                    pygame.draw.circle(self.canvas,INK,shot.point,10)
+                    pygame.draw.circle(self.canvas,RED,shot.point,9)
+                    pygame.draw.circle(self.canvas,PAPER,shot.point,5)
+                else:
+                    pygame.draw.circle(self.canvas,shot.tint,shot.point,5)
         for effect in run.effects:
             if effect.kind in ("skill_frost","skill_slam","skill_pulse","skill_gravity","chalk","mend","skill_spores","ring"):continue
             phase = 1 - effect.lifetime/effect.duration
-            if effect.kind == "number":
+            if effect.kind=="impact" and self.game.desktop:
+                self.canvas.warning(7,effect.point,(effect.size,effect.size),effect.color,phase)
+            elif effect.kind == "number":
                 position = effect.point-(0, 53+27*phase)
                 self.game.words(effect.text, position+(1, 2), 18, INK, True, "center")
                 self.game.words(effect.text, position, 18, effect.color, True, "center")
@@ -799,12 +890,17 @@ class StoryCombat:
         if boss:
             name,hint=self.game.director.identity(self.game.run_state),ROSTER[boss.boss][1]
             tone = BOSS_COLORS[boss.boss]
-            wash(g,(306,-18,673,156),(7,15,19,192))
+            wash(g,(306,-18,673,122),(7,15,19,192))
             g.words(self.name(name), (391, 37), 21, PAPER, True)
             g.words(self.t(f"第 {boss.phase} 階段", f"Phase {boss.phase}"), (891, 44), 14, tone, False, "topright")
             self.meter((392, 67, 496, 8), boss.hp/boss.max_hp, tone)
             if boss.windup:
-                g.words(self.name(TELLS.get(boss.attack,hint)), (640, 91), 14, tone, True, "center")
+                progress=tell_progress(boss)
+                near_top=min(run.position.y,boss.position.y)<225
+                y=551 if near_top and max(run.position.y,boss.position.y)<510 else 96
+                wash(g,(426,y-21,428,57),(17,12,15,235),2)
+                g.words(self.name(TELLS.get(boss.attack,hint)), (640,y), 17, PAPER, True, "center")
+                self.meter((495,y+17,290,4),progress,RED if progress>.7 else tone)
         if self.chain >= 2 and run.clock < self.chain_until:
             g.words(self.t(f"{self.chain} 連擊", f"{self.chain} hits"), (1219, 142), 28, GOLD, True, "topright")
 

@@ -83,6 +83,8 @@ class IntegratedCampaignTest(unittest.TestCase):
                 if step=="manifest":
                     self.assertEqual(game.field.run.status,"upgrade")
                     game.key(pygame.K_1)
+                    game.key(pygame.K_RETURN)
+                    game.update(.3)
                     self.assertEqual(len(game.field.run.skills),1)
                 if game.scene == "combat":
                     if step == "echo_log":

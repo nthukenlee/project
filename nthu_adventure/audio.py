@@ -11,6 +11,54 @@ SCORE_RMS = 0.11
 SCORE_PEAK = 0.78
 PCM_SCALE = 32768
 
+# Start pitch, end pitch, duration, noise mix, and resonance for each cast.
+SKILL_SOUNDS = {
+    "counter": (325, 116, .17, .44, 1.9),
+    "wall": (158, 280, .24, .73, 2.0),
+    "brace": (215, 87, .25, .40, 2.67),
+    "relay": (252, 472, .22, .45, 1.79),
+    "pulse": (542, 156, .29, .32, 1.50),
+    "zigzag": (413, 293, .23, .70, 1.45),
+    "slam": (174, 47, .32, .64, 2.70),
+    "return": (622, 299, .26, .27, 1.67),
+    "latch": (194, 102, .23, .62, 3.2),
+    "stalk": (281, 109, .20, .76, 1.96),
+    "arc": (1370, 651, .23, .62, 2.14),
+    "frost": (921, 488, .30, .46, 2.39),
+    "fire": (213, 126, .31, .61, 1.25),
+    "gravity": (244, 68, .38, .32, 1.37),
+    "plasma": (768, 424, .26, .33, 1.74),
+    "rush": (104, 282, .31, .25, 1.84),
+}
+
+
+def skill_sound(profile, frequency, channels, stage, seed):
+    start, end, duration, noise_mix, overtone = profile
+    impact = stage == "impact"
+    if impact:
+        start, end = start * .65, end * .48
+        duration, noise_mix = min(.155, duration * .63), min(.88, noise_mix + .18)
+    elif stage == "release":
+        start, end, duration = start * .66, end * .57, .34
+    volume = {"cast": 3850, "impact": 4650, "release": 4050}[stage]
+    rng = Random(seed)
+    phase = 0.
+    filtered = 0.
+    values = array("h")
+    for index in range(round(frequency * duration)):
+        t = index / frequency
+        progress = t / duration
+        phase += math.tau * (start + (end-start)*progress) / frequency
+        low = math.sin(phase)
+        over = math.sin(phase * overtone + .22 * math.sin(phase * .5))
+        raw = rng.uniform(-1, 1)
+        filtered = .77 * filtered + .23 * raw
+        air = (.65 * (raw-filtered) + .42 * filtered) * (1 - .75*progress)
+        envelope = min(1., t * (530 if impact else 260)) * (1-progress)**1.85
+        sample = (1-noise_mix)*(.74*low+.26*over) + noise_mix*air
+        values.extend([round(volume*sample*envelope)]*channels)
+    return pygame.mixer.Sound(buffer=values)
+
 
 def load_loop(path, *, score):
     sound = pygame.mixer.Sound(path)
@@ -31,6 +79,7 @@ def load_loop(path, *, score):
 class AudioManager:
     def __init__(self):
         self.sounds = {}
+        self.last_impact = {}
         self.tracks = {}
         self.channels = {}
         self.levels = {}
@@ -86,7 +135,13 @@ class AudioManager:
                             "spore":lp*1.45+.18*tone*math.sin(30*t)}[name]
                     samples.extend([int(5700*envelope*signal)]*channels)
                 self.sounds["tell_"+name]=pygame.mixer.Sound(buffer=samples)
+            for seed, (name, profile) in enumerate(SKILL_SOUNDS.items(), 101):
+                for stage in ("cast", "impact"):
+                    self.sounds[f"{stage}_{name}"] = skill_sound(profile,frequency,channels,stage,seed)
+                if name in ("fire", "gravity"):
+                    self.sounds[f"release_{name}"] = skill_sound(profile,frequency,channels,"release",seed)
             names = ("dusk", "night", "pursuit", "arrival", "rain")
+            pygame.mixer.set_num_channels(max(18, pygame.mixer.get_num_channels()))
             pygame.mixer.set_reserved(len(names))
             for index, name in enumerate(names):
                 path = ROOT / "assets" / "score" / f"{name}.wav"
@@ -100,8 +155,14 @@ class AudioManager:
             pass
 
     def play(self, key):
-        if key in self.sounds and pygame.mixer.get_init():
-            self.sounds[key].play()
+        if key not in self.sounds or not pygame.mixer.get_init():
+            return
+        if key.startswith("impact_"):
+            now = pygame.time.get_ticks()
+            if now-self.last_impact.get(key, -100) < 74:
+                return
+            self.last_impact[key] = now
+        self.sounds[key].play()
 
     def mix(self, cue, raining, dt):
         """Keep continuous loops running and crossfade their levels."""

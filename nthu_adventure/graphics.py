@@ -25,6 +25,7 @@ uniform sampler2D tex;
 uniform bool landscape;
 uniform vec3 lens;
 uniform int ink;
+uniform float opacity;
 uniform vec4 hair;
 uniform vec3 coat;
 uniform vec3 complexion;
@@ -64,6 +65,56 @@ void main(){
         float r=length(q);
         result.a*=sin(3.14159*t)*(.92*(1.-smoothstep(.0,.04,r))+.43*exp(-r*16.));
     }
+    if(ink>=5){
+        vec2 p=uv*2.-1.;
+        float t=clamp(cycle,0.,1.);
+        vec3 dark=vec3(.10,.042,.038), light=vec3(1.,.96,.78);
+        vec3 dye=mix(color.rgb,vec3(1.,.23,.085),.35+.48*smoothstep(.68,1.,t));
+        float line=0., edge=0., fill=0.;
+        if(ink==6){
+            // Two rails and marching chevrons. Keep the centre transparent.
+            float y=abs(p.y), x=uv.x;
+            float a=abs(fract(x*5.+y*.29-2.*t)-.5);
+            float rail=abs(y-.93);
+            line=1.-smoothstep(.022,.055,rail);
+            line+=.93*(1.-smoothstep(.027,.078,a))*(1.-smoothstep(.50,.78,y));
+            float front=abs(x-t);
+            line+=.7*exp(-front*70.);
+            edge=max(1.-smoothstep(.06,.11,rail),.48*(1.-smoothstep(.065,.13,a)));
+            fill=.14+.19*t+.32*exp(-front*14.);
+        }else{
+            float r=length(p), a=atan(p.y,p.x+.00001);
+            if(ink==5){
+                // Broken outer dial, inward sweep and four fixed sight marks.
+                float gap=abs(fract(a*1.90986+t*.75)-.5);
+                float tick=smoothstep(.08,.14,gap);
+                float ring=abs(r-.962);
+                line=1.-smoothstep(.009,.022,ring);
+                line+=tick*(1.-smoothstep(.012,.028,abs(r-.86)));
+                float sweep=abs(r-(.94-.85*t));
+                line+=.89*exp(-sweep*68.);
+                line+=smoothstep(.58,.82,r)*(1.-smoothstep(.012,.033,min(abs(p.x),abs(p.y))));
+                edge=max(1.-smoothstep(.025,.052,ring),tick*(1.-smoothstep(.029,.055,abs(r-.86))));
+                fill=(.14+.18*t+.27*exp(-sweep*11.))*(1.-smoothstep(.91,.99,r));
+            }else{
+                // Hand-cut shards travel outwards after contact.
+                float id=floor(a*5.73);
+                float seed=dust(vec2(id,2.));
+                float ray=abs(fract(a*5.73)-.5);
+                float band=.12+.83*(1.-pow(1.-t,3.));
+                float arc=abs(r-band*(.89+.08*seed+.025*sin(6.*a)));
+                line=exp(-arc*70.)*smoothstep(.10,.5,seed);
+                line+=1.4*(1.-smoothstep(.02,.16,ray))*exp(-abs(r-band*(.57+.48*seed))*13.);
+                line+=exp(-r*6.)*1.8;
+                fill=exp(-arc*15.)*.55;
+                float fade=(1.-smoothstep(.17,1.,t))*(1.-smoothstep(.90,1.,r));
+                result=vec4(mix(color.rgb,light,min(1.,line)),clamp(line+fill,0.,1.)*fade);
+            }
+        }
+        if(ink!=7){
+            result=vec4(mix(mix(dye,dark,edge),mix(dye,light,.72),min(line,1.)),clamp(max(edge*.92,line)+fill,0.,1.));
+        }
+    }
     if(ink==4){
         vec2 p=fract(uv*4.)-crown;
         vec3 rgb=result.rgb;
@@ -94,6 +145,7 @@ void main(){
         result.rgb=mix(grass,pavement*joint,paved)*light;
         result.rgb*=.92+.13*grain(p/vec2(210.,75.));
     }
+    result.a*=opacity;
 }
 """
 WHITE=(255,255,255,255)
@@ -158,8 +210,12 @@ class Canvas:
         tex.repeat_x=tex.repeat_y=False
         return tex
 
-    def begin(self):
+    def opacity(self, value):
         self.flush()
+        self.program["opacity"].value=value
+
+    def begin(self):
+        self.opacity(1.)
         self.program['ink'].value = 0
         self.program['landscape'].value = False
         self.program['lens'].value = (0, 0, 0)
@@ -330,6 +386,17 @@ class Canvas:
         if not angle:
             self.quad(tex,x-w/2,y-h/2,w,h,u,v,U,V,tint)
             return
+        self.rotated(tex,x,y,w,h,angle,tint,u,v,U,V)
+
+    def warning(self,style,center,size,tone,progress,angle=0.):
+        self.flush()
+        self.program['ink'].value=style
+        self.program['cycle'].value=progress
+        self.rotated(self.white,*center,*size,angle,(*tone,255),0.,0.,1.,1.)
+        self.flush()
+        self.program['ink'].value=0
+
+    def rotated(self,tex,x,y,w,h,angle,tint,u,v,U,V):
         self.bind(tex)
         p=Vector2(w*.5,0).rotate(angle)
         q=Vector2(0,h*.5).rotate(angle)

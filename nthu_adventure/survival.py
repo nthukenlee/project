@@ -94,6 +94,7 @@ class Profile:
     name: str = ""
     appearance: dict = field(default_factory=lambda: APPEARANCE.copy())
     tutorial_seen: bool = False
+    creator: bool = False
 
     def __post_init__(self):
         self.appearance = {
@@ -242,6 +243,9 @@ class Run:
     death: str | None = None
     cleared_fights: list[str] = field(default_factory=list)
     difficulty: str = "normal"
+    creator: bool = False
+    traits: list = field(default_factory=list)
+
     run_id: str = ""
     field_save: dict = field(default_factory=dict)
     boss_plan: dict = field(default_factory=dict)
@@ -273,6 +277,22 @@ class Run:
     ward_rescued: list[str] = field(default_factory=list)
     isolated_residents: list[str] = field(default_factory=list)
     phase_layout_ready: bool = False
+
+    @property
+    def stamina_gain(self):
+        return 1.25 if "breath" in self.traits else 1.
+
+    @property
+    def movement_factor(self):
+        return 1.10 if "runner" in self.traits else 1.
+
+    def drain_needs(self, seconds, thirst_factor=1.):
+        if self.creator:
+            return
+        food = .155 * (1.25 if "hungry" in self.traits else 1.)
+        water = .225 * (1.2 if "thirsty" in self.traits else 1.)
+        self.hunger = max(0, self.hunger - seconds * food)
+        self.thirst = max(0, self.thirst - seconds * water * thirst_factor)
 
     def __post_init__(self):
         if isinstance(self.route, dict):
@@ -384,6 +404,8 @@ class Run:
         return self.route[self.goal]
 
     def expose_player(self, cause):
+        if self.creator:
+            return ""
         if self.patient_zero:
             if not self.immunity_seen:
                 self.immunity_seen = True
@@ -437,8 +459,7 @@ class Run:
     def spend_time(self, seconds):
         self.elapsed += seconds
         self.advance_weather()
-        self.hunger = max(0, self.hunger - seconds * .155)
-        self.thirst = max(0, self.thirst - seconds * .225)
+        self.drain_needs(seconds)
 
     def add_gear(self, item):
         if item in ("key", "bike", "bat", "knife"):
@@ -1408,6 +1429,8 @@ def advance_projectiles(run, dt, collides, battle=None):
             if collides(pygame.Rect(round(point.x) - 3, round(point.y) - 3, 6, 6)):
                 break
             if distance(point, run.position) <= 15:
+                if run.creator:
+                    break
                 if battle:
                     battle.hurt_player(14,6 if projectile.contaminated else 0)
                     notices.append("throw_hit")
@@ -1435,6 +1458,8 @@ def simulate(run, dt, direction, sprinting, collides, *, crouching=False, battle
         return []
     run.elapsed += dt
     run.advance_weather()
+    if run.creator:
+        run.infection_until = run.injury_until = run.stagger_until = 0
     if run.infection_until:
         if run.elapsed >= run.infection_until:
             run.death = run.infection_cause
@@ -1451,20 +1476,19 @@ def simulate(run, dt, direction, sprinting, collides, *, crouching=False, battle
     sprinting = sprinting and not crouching and not run.riding and not run.exhausted
     if sprinting and direction:
         run.stamina = max(0, run.stamina - dt * 17 * weather.sprint_cost)
-    else:
-        run.stamina = min(100, run.stamina + dt * 11)
+    elif not battle or battle.dodge_wait <= .85:
+        run.stamina = min(100, run.stamina + dt * 11 * run.stamina_gain)
     exertion = 1.27 if sprinting and direction else 1
-    run.hunger = max(0, run.hunger - dt * .155 * exertion)
     thirst_modifier = weather.sprint_thirst if sprinting and direction else 1
-    run.thirst = max(0, run.thirst - dt * .225 * exertion * thirst_modifier)
-    if not run.hunger or not run.thirst:
+    run.drain_needs(dt * exertion, thirst_modifier)
+    if not run.creator and (not run.hunger or not run.thirst):
         run.death = "hunger" if not run.hunger else "thirst"
         return [run.death]
     footstep = 0
     if direction:
         run.facing = facing(direction)
         speed = 268 if run.riding else CROUCH_SPEED if crouching else 192 if sprinting else 132
-        speed *= weather.movement * (1.45 if battle and battle.rush>0 else 1)
+        speed *= run.movement_factor * weather.movement * (1.45 if battle and battle.rush>0 else 1)
         if run.elapsed < run.injury_until:
             speed *= .8
         if run.elapsed < run.stagger_until:
@@ -1591,6 +1615,9 @@ def simulate(run, dt, direction, sprinting, collides, *, crouching=False, battle
                 target = actors.get(enemy.target)
                 if target is not None and distance(enemy.position, target) < 45 and visible(enemy.position, target, collides):
                     if enemy.target == "player":
+                        if run.creator:
+                            enemy.cooldown = 1.1
+                            continue
                         if battle:
                             battle.hurt_player(23 if enemy.elite else 16,9)
                             if run.patient_zero and not run.immunity_seen:

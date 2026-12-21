@@ -50,6 +50,27 @@ def paper(g,rect):
     corners(g,box,(215,173,110))
     return box
 
+STRENGTHS = {
+    "runner": ("田徑隊　移動速度 +10%", "Track team   Movement +10%"),
+    "breath": ("長跑習慣　體力恢復 +25%", "Endurance   Stamina recovery +25%"),
+    "fighter": ("拳擊社　造成傷害 +12%", "Boxing club   Damage +12%"),
+    "light": ("步伐輕盈　閃避少耗 6 點體力", "Light feet   Dodge costs 6 less stamina"),
+}
+WEAKNESSES = {
+    "thirsty": ("容易口渴　水分消耗 +20%", "Dry mouth   Water use +20%"),
+    "hungry": ("容易餓　飽足消耗 +25%", "Fast metabolism   Hunger +25%"),
+    "frail": ("怕痛　受到傷害 +10%", "Tender   Damage taken +10%"),
+    "stiff": ("關節僵硬　閃避冷卻延長 0.3 秒", "Stiff joints   Dodge cooldown +0.3 s"),
+}
+
+def trait_list(g, traits, x, y, width):
+    for i, key in enumerate(traits):
+        good = key in STRENGTHS
+        info = STRENGTHS[key] if good else WEAKNESSES[key]
+        tone = ink_hud.JADE if good else (251,148,123)
+        g.words("+" if good else "-",(x,y+32*i),22,tone,True,"midleft")
+        g.fit_words(g.field.t(*info),(x+28,y+32*i),17,width-30,tone,True,"midleft")
+
 def setup(g,mouse):
     t=g.field.t
     g.draw_menu_backdrop(pg.time.get_ticks())

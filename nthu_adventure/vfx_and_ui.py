@@ -5,7 +5,7 @@ from .outbreak_content import SKILLS
 from .outbreak_run import aim_at
 
 EXTRA={
-    "arc":("連鎖閃電弧","Arc relay","從前方敵人開始連鎖，雨中額外彈跳兩次。","Chains to nearby targets. Two extra jumps in rain."),
+    "arc":("連鎖閃電弧","Arc relay","朝前方放電，命中後連鎖。雨中額外彈跳兩次。","Fire ahead and chain on contact. Two extra jumps in rain."),
     "frost":("冰霜新星","Rime nova","震退並凍結近敵，解凍後仍減速。","Freeze nearby targets, then slow them."),
     "fire":("燃燒轟炸","Firestorm","朝面向前方標記落點，引爆後留下火場。","Mark a point ahead, then blast and burn."),
     "gravity":("重力奇點","Singularity","在前方牽引敵人，坍縮時爆炸。","Pull enemies in, then detonate."),
@@ -45,8 +45,14 @@ def cast(r,key,point):
         rain=r.state.area=="campus" and r.state.weather in ("rain","storm")
         z=dict(key="arc",age=0.,tick=.092,p=list(orig),used=[],power=power,
                hops=3+rank+mod.get("jumps",0)+2*rain)
-        if not jump(r,z,point):return False
-        r.zones.append(z)
+        if jump(r,z,point):
+            r.zones.append(z)
+        else:
+            # A short arc still reaches its first surface when there is no target.
+            distance = r.clear_distance(orig,d,min(245,orig.distance_to(point)),6)
+            end = orig+d*distance
+            r.effect("skill_arc",orig+d*distance*.5,ICE,.24,max(18,distance*1.11),d)
+            r.effect("sparks",end,ICE,.28,24,d)
     elif key=="frost":
         radius=151*scale
         for e in targets(orig,radius):
@@ -88,10 +94,9 @@ def jump(r,z,aim=None):
     z["used"].append(target.uid)
     d=target.position-pos
     r.effect("skill_arc",pos+d*.5,ICE,.24,max(33,d.length()*1.11),aim_at(d))
-    r.hurt_enemy(target,45*z["power"],aim_at(d)*64,ICE)
+    r.hurt_with_skill("arc",target,45*z["power"],aim_at(d)*64,ICE)
     target.stunned=max(target.stunned,.34)
     z["p"]=list(target.position)
-    r.sfx.append("spark")
     return True
 
 def animate(r,dt):
@@ -132,20 +137,20 @@ def animate(r,dt):
                     if not enemy.boss and enemy.position.distance_to(center)>9:
                         enemy.position=r.advance(enemy.position,d,238*dt)
                         enemy.stunned=max(enemy.stunned,.1)
-                else: r.hurt_enemy(enemy,91*power,-d*242,(177,142,255))
+                else: r.hurt_with_skill(k,enemy,91*power,-d*242,(177,142,255))
             elif k=="fire" and tick:
-                r.hurt_enemy(enemy,(67 if not z["tick"] else 11)*power,-d*26,GOLD)
+                r.hurt_with_skill(k,enemy,(67 if not z["tick"] else 11)*power,-d*26,GOLD)
             elif k=="plasma" and tick:
-                r.hurt_enemy(enemy,24*power,-d*39,MINT)
+                r.hurt_with_skill(k,enemy,24*power,-d*39,MINT)
         if k=="spores" and tick and center.distance_to(r.position)<radius:
             r.hurt_player(11,6)
         if end and k=="gravity":
             r.shock=(center,r.look)
             r.effect("skill_slam",center,GOLD,.28,radius*2.14)
-            r.sfx.append("power")
+            r.sfx.append("release_gravity")
         if tick:
             z["tick"]=t+(.23 if k=="plasma" else .36)
-            if k=="fire" and t<.62:r.sfx.append("power")
+            if k=="fire" and t<.62:r.sfx.append("release_fire")
         if end:r.zones.remove(z)
 
 def feedback(game,r,project):
@@ -169,9 +174,9 @@ def slots(c,x,y):
     from .ink_hud import skills
     skills(c)
 
-def upgrade(c,mouse):
+def upgrade(c,mouse,preview=None):
     from .field_notes import paper,PEN,GREY,STAMP,rule
-    g,r=c.game,c.run
+    g,r=c.game,preview or c.run
     g.buttons.clear()
     g.shade((6,14,18,207))
     from .ink_hud import wash
@@ -195,7 +200,8 @@ def upgrade(c,mouse):
     for i,(k,kind,tier) in enumerate(r.choices):
         x=173+i*318
         hover=pg.Rect(x,177,298,386).collidepoint(mouse)
-        y=180 if hover else 195
+        chosen=i==r.choice_index
+        y=180 if chosen else 188 if hover else 195
         color=(MINT,ICE,GOLD)[tier-1]
         tag=(c.t("一般","STANDARD"),c.t("稀有","RARE"),c.t("史詩","EPIC"))[tier-1]
         detail={"learn":c.t("習得技能","Learn skill"),"rank":f"LV {r.skills.get(k,0)}  →  LV {r.skills.get(k,0)+1}",
@@ -205,10 +211,10 @@ def upgrade(c,mouse):
                 "duration":c.t("效果時間","Base duration")+f"  +{tier*25}%"}[kind]
         paper(g,(x,y,298,368))
         ink=color
-        if hover:
-            pg.draw.rect(g.canvas,(234,198,132),(x-2,y-2,302,372),2)
+        if hover or chosen:
+            pg.draw.rect(g.canvas,(248,192,88) if chosen else (234,198,132),(x-3,y-3,304,374),3 if chosen else 1)
         wash(g,(x+20,y+38,258,113),(*ink,62),2)
-        if hover:wash(g,(x+21,y+37,256,127),(*GOLD,246),3)
+        if chosen:wash(g,(x+21,y+37,256,127),(*GOLD,246),3)
         pg.draw.rect(g.canvas,ink,(x+19,y,58,4))
         g.words(tag,(x+20,y+17),14,ink,True)
         g.interface.mono(g.canvas,f"0{i+1}",(x+275,y+28),16,GREY,"midright")
@@ -220,8 +226,16 @@ def upgrade(c,mouse):
         g.words(detail,(x+149,y+207),16,ink,True,"center")
         rule(g,x+22,y+227,254,(107,99,74))
         g.lines(c.t(*ALL[k][2:4]),(x+22,y+239),15,253,PEN)
-        c.button((x+20,y+310,258,40),f"{i+1}   "+c.t("選擇","Select"),f"pick/{i}",mouse,accent=hover)
+        c.button((x+20,y+310,258,40),f"{i+1}   "+(c.t("已選取","Selected") if chosen else c.t("選擇","Select")),f"pick/{i}",mouse,accent=chosen)
         g.buttons.append((pg.Rect(x,y,298,368),f"combat/pick/{i}",True))
+
+    valid=0<=r.choice_index<len(r.choices)
+    label=c.t("確認選擇","Confirm") if valid else c.t("請先選一張卡","Select a card")
+    c.button((480,594,320,50),label,"confirm_pick",mouse,accent=valid,enabled=valid,keycap="Enter")
+    g.words(c.t("按 1／2／3 或點選卡片，可重新選擇","Use 1 / 2 / 3 or click a card to change your choice"),(640,671),15,FAINT,False,"center")
+
+def draw_deflect(animation, canvas, point, velocity):
+    animation.frame(canvas,"deflect",Vector2(point)-(0,20),70,.35,aim_at(Vector2(velocity)))
 
 def audio(game,r):
     for name in dict.fromkeys(r.sfx):game.sound(name)

@@ -96,12 +96,21 @@ def vitals(c,boss=False):
             if v>0:wash(g,(124,y,round(238*min(100,v)/100),h),clr,2)
     wash(g,(113,31,257,47),(255,123,62,210),3)
     g.words(g.tr("weather."+s.weather),(127,91),15,GOLD,True)
-    if s.outbreak:
+    if s.creator:
+        g.words(c.t("創作者  ·  無敵","Creator  ·  Immune"),(359,101),14,GOLD,True,"midright")
+    elif s.outbreak:
         g.fit_words(c.t(f"警戒 {int(s.alarm)}   感染 {int(r.infection)}%",f"Alert {int(s.alarm)}   INF {int(r.infection)}%"),(359,101),14,169,RED if s.alarm>70 or r.infection>60 else PAPER,anchor="midright")
     for dy,clr in ((2,(7,15,18)),(0,JADE)):
         g.fit_words(weather_line(g,s,r),(32,121+dy),15,337,clr,True)
     draw_needs(c)
-    return pg.Rect(12,10,362,168)
+    if s.outbreak:
+        ready = s.stamina >= r.dodge_cost
+        hint = f"{r.dodge_wait:.1f} s" if r.dodge_wait>0 else (
+            c.t(f"體力 -{r.dodge_cost}",f"-{r.dodge_cost} STA") if ready else c.t("體力不足","Exhausted"))
+        wash(g,(-16,172,273,45),(6,15,17,191))
+        g.words(c.t("空白  閃避","Space  Dodge")+"   "+hint,(32,184),14,
+                GOLD if r.dodge_wait>0 else JADE if ready else RED,True)
+    return pg.Rect(12,10,362,201 if s.outbreak else 168)
 
 
 def draw_needs(combat):
@@ -126,6 +135,8 @@ def draw_needs(combat):
 def mission(g,mouse):
     s=g.run_state
     place=g.campus_name(s.goal_area) if s.outbreak else g.tr("ui.setting_campus")
+    if s.boss_plan.get("tracking"):
+        place = g.field.t("校道追擊","Campus pursuit")
     text=g.route_hint()
     if g.localizer.language!="en":
         for prefix in ("到 "+place+" ","去 "+place+" "):

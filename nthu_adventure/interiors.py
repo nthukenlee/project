@@ -33,17 +33,37 @@ class Room:
         pygame.draw.polygon(floor_image, (255, 255, 255), outline)
         self.floor = pygame.mask.from_surface(floor_image)
         self.shapes = []
+        self.walls = []
+        self.furniture = []
         self.storage = []
         self.volumes = []
         self.fixtures = (Fixture("exit", entry), *(Fixture(*item) for item in fixtures))
         self.labels = labels
         self.sections = {}
 
-    def hit(self, rect):
+    def hit(self, rect, *, combat_cover=None):
         if not self.surface.get_rect().contains(rect):
             return True
         samples = (rect.topleft, (rect.right - 1, rect.top), (rect.left, rect.bottom - 1), (rect.right - 1, rect.bottom - 1))
-        return not all(self.floor.get_at(point) for point in samples) or any(rect.colliderect(other) for other in self.shapes)
+        shapes = self.shapes if combat_cover is None else (*self.walls, *combat_cover)
+        return (not all(self.floor.get_at(point) for point in samples)
+                or any(rect.colliderect(other) for other in shapes))
+
+    def battle_cover(self, entry, closed):
+        """Keep one large footprint only where there is room to pass on every side."""
+        candidates = sorted(self.furniture, key=lambda rect: rect.w * rect.h, reverse=True)
+        for rect in candidates:
+            if rect.width < 55 or rect.height < 22:
+                continue
+            footprint = rect.inflate(-12, -max(8, rect.height // 2))
+            footprint.bottom = rect.bottom - 3
+            clearance = footprint.inflate(112, 104)
+            if (clearance.collidepoint(entry) or clearance.collidepoint(self.entry)
+                    or self.hit(clearance, combat_cover=())
+                    or any(section.bounds.colliderect(clearance) for section in closed)):
+                continue
+            return [list(footprint)]
+        return []
 
     def paint_floor(self, base, variation, *, wood=False):
         rng = Random(self.key)
@@ -72,6 +92,7 @@ class Room:
     def wall(self, rect, color=(116, 115, 105), *, finish="wall"):
         rect = pygame.Rect(rect)
         self.shapes.append(rect)
+        self.walls.append(rect)
         self.volumes.append((rect, color, finish))
         pygame.draw.rect(self.surface, (58, 61, 58), rect.move(3, 6))
         pygame.draw.rect(self.surface, color, rect)
@@ -82,6 +103,7 @@ class Room:
         x, y, w, h = rect = pygame.Rect(rect)
         if collision:
             self.shapes.append(rect.inflate(-2, -2))
+            self.furniture.append(rect)
             self.volumes.append((rect, color, kind))
             if kind in ("desk", "books", "table") and rect.width >= 48:
                 container = "shelf" if kind == "books" else "drawer" if kind == "desk" else "cabinet"

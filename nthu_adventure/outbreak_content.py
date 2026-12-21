@@ -5,7 +5,7 @@ from dataclasses import dataclass
 # A content entry supplies a localized name and an explanation of the mechanic.
 WEAPONS = {
     "bat": ("球棒", "Baseball bat", "重擊把感染者打向後排，倒地的敵人會連鎖撞擊。", "Heavy swings send infected crashing into others.", (255, 180, 84)),
-    "knife": ("小刀", "Utility knife", "短距離快攻。重擊向前突進，擊倒後縮短閃避間隔。", "Fast close strikes. Heavy attacks lunge; kills recharge your dodge.", (142, 228, 247)),
+    "knife": ("小刀", "Utility knife", "短距離快攻。重擊向前突進，擊倒後短暫獲得反擊加成。", "Fast close strikes. Heavy attacks lunge; kills grant a brief counter bonus.", (142, 228, 247)),
     "racket": ("球拍", "Racket", "輕擊發球，右鍵打出更強的反彈球。按 T 切換彈種。", "Launch balls, or hit a stronger bank shot. T changes the ball type.", (144, 241, 160)),
     "pole": ("練習長竿", "Practice pole", "直線掃過前後排。重擊撐竿位移後掃開落點。", "Thrust through a line. Vault and sweep with a heavy attack.", (241, 208, 126)),
     "cart": ("場務手推車", "Stage cart", "短推撞開敵人。重擊放手，手推車會沿路撞擊。", "Shove up close, or send the cart rolling with a heavy attack.", (235, 149, 84)),
@@ -34,14 +34,14 @@ TOOLS = {
 
 SKILLS = {
     "counter": ("擦身反擊", "Slip counter", "側步避開攻擊，再向前反擊。", "Step aside, then counter forward."),
-    "wall": ("踩牆回身", "Wall rebound", "靠牆時朝面向躍出，落地橫掃。", "Kick off a nearby wall and sweep on landing."),
-    "brace": ("蓄勢拆招", "Brace and break", "短暫招架，隨後震退前方感染者。", "Brace briefly, then drive back the infected ahead."),
-    "relay": ("接力一擊", "Follow-through", "追擊前方暈眩的敵人，再打一次將牠擊飛。", "Follow a staggered enemy and send it flying in a new direction."),
+    "wall": ("踩牆回身", "Wall rebound", "向前滑步橫掃。靠牆時蹬牆加速，傷害更高。", "Dash and sweep. A nearby wall boosts reach and damage."),
+    "brace": ("蓄勢拆招", "Brace and break", "招架 0.75 秒起，重擊並震退前方感染者。", "Brace briefly, then drive back the infected ahead."),
+    "relay": ("接力一擊", "Follow-through", "向前突進重擊。前方有暈眩或被標記的敵人時，會追擊並加重傷害。", "Lunge and strike. Lock on and hit harder against staggered or marked foes ahead."),
     "pulse": ("繼電脈衝", "Relay pulse", "向四周釋放備援電力，中斷敵人動作。", "Pulse backup power around you to interrupt enemy actions."),
     "zigzag": ("折線衝刺", "Cutback dash", "先側切再折向前方，沿兩段路線攻擊。", "Dodge across your aim, then cut back through a second lane."),
     "slam": ("落地震擊", "Landing shock", "向前跳躍，三級追加向前裂光。", "Leap forward. Rank three adds a forward shockwave."),
-    "return": ("拋接反擲", "Return throw", "反射附近的敵方飛物，向前打回去。", "Send nearby hostile projectiles forward."),
-    "latch": ("關門壓制", "Latch strike", "在戰場門邊壓住撲擊，再順勢把近敵掃開。", "Brace a nearby arena gate and sweep away enemies at the threshold."),
+    "return": ("拋接反擲", "Return throw", "朝前打出氣刃。附近有敵方飛物時，將飛物反擲並提高傷害。", "Launch a slicing wave or turn nearby hostile projectiles into stronger shots."),
+    "latch": ("關門壓制", "Latch strike", "架住攻勢並掃開近敵。在門邊施放可提高威力和範圍。", "Brace and sweep. A nearby doorway boosts range and damage."),
     "stalk": ("伏步突進", "Low lunge", "放低重心快速突進，優先重創被標記的敵人。", "Lunge low and hit revealed enemies especially hard."),
 }
 

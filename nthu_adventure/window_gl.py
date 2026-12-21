@@ -134,7 +134,13 @@ class Desktop:
         self.on_mouse_motion(x,y)
         if button in (1,4):
             i=0 if button==1 else 2
-            self.buttons[i]=True
+            # UI presses must not turn into held attacks after a modal closes.
+            g=self.game
+            modal = g.upgrade_fade or g.scene not in ("play","combat","outbreak")
+            if not modal:
+                mode = {"play":g.field,"combat":g.combat,"outbreak":g.outbreak}[g.scene]
+                modal = mode.page or not mode.run or mode.run.status!="battle"
+            self.buttons[i]=not modal
             self.game.click(self.game.mouse(),i+1)
 
     def on_mouse_release(self,x,y,button,modifiers):

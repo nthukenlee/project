@@ -7,6 +7,7 @@ import { crc32 } from 'node:zlib';
 
 const browser = process.argv[2] ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const previewPath = process.argv[3];
+const sprites = process.argv[4];
 const assetDir = fileURLToPath(new URL('../assets/boss_fx/',import.meta.url));
 
 function capture(hash) {
@@ -76,7 +77,7 @@ function animatedPng(frames) {
 }
 
 mkdirSync(assetDir,{recursive:true});
-for (const [key, base64] of Object.entries(capture('export'))) {
+for (const [key, base64] of Object.entries(capture(sprites ? 'export='+sprites : 'export'))) {
   writeFileSync(join(assetDir,key+'.png'),Buffer.from(base64,'base64'));
   process.stdout.write(key+'.png\n');
 }

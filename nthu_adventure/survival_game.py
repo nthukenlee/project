@@ -146,6 +146,7 @@ class Game:
         self.previous = "title"
         self.active = True
         self.run_state = None
+        self.upgrade_fade = None
         self.buttons = []
         self.hotbar = {}
         self.item_tip_until = 0
@@ -180,6 +181,7 @@ class Game:
         self.outbreak = OutbreakMode(self)
         self.combat = StoryCombat(self)
         self.director=BossDirector(self)
+        self.pending_traits = []
         self.codex_index = 0
         self.unlocks=SkillUnlockManager(self.store)
         self.field=FieldCombat(self)
@@ -284,11 +286,30 @@ class Game:
         self.mode="normal"
         self.scene="setup"
 
+    def roll_traits(self):
+        rng = Random()
+        previous = self.pending_traits
+        pairs = [[a,b] for a in field_notes.STRENGTHS for b in field_notes.WEAKNESSES if [a,b] != previous]
+        self.pending_traits = rng.choice(pairs)
+
+    def apply_creator(self):
+        state = self.run_state
+        if state:
+            state.creator = self.profile.creator
+            if state.creator:
+                state.infection_until = state.injury_until = state.stagger_until = 0
+        if self.outbreak.run:
+            self.outbreak.run.creator = self.profile.creator
+
     def begin(self, seed=None):
         self.pending_scare = self.scare_kind = None
         self.scare_time = self.scare_ready = 0.
+        self.upgrade_fade = None
         self.run_state = self.slots.new(seed)
         initialize(self.run_state,self.mode)
+        self.run_state.traits = self.pending_traits or []
+        self.pending_traits = []
+        self.apply_creator()
         self.reward=""
         self.combat.run=None
         self.field.bind(self.run_state)
@@ -314,7 +335,9 @@ class Game:
     def resume(self):
         if self.resume_run is None:
             return
+        self.upgrade_fade = None
         self.run_state = self.resume_run
+        self.apply_creator()
         self.combat.run=None
         if not self.run_state.run_id:self.run_state.run_id="legacy-"+str(self.run_state.seed)
         self.field.bind(self.run_state)
@@ -385,6 +408,7 @@ class Game:
             self.key(event.key, getattr(event, "mod", 0))
 
     def click(self, mouse, button):
+        if self.upgrade_fade: return
         if button == 1 and self.scene == "profile" and NAME_BOX.collidepoint(mouse):
             if not self.name_focused:
                 self.focus_name(True)
@@ -394,6 +418,8 @@ class Game:
                 if enabled and button == 1:
                     self.action(action)
                 return
+        if self.scene=="play" and self.field.run.status=="upgrade":
+            return
         if self.scene == "combat":
             self.combat.attack(mouse, button)
             return
@@ -431,6 +457,7 @@ class Game:
         return floor.move_direction(direction).normalize() if floor else direction
 
     def key(self, key, modifiers=0):
+        if self.upgrade_fade: return
         scene = self.scene
         if key == pygame.K_F3:
             self.debug_grid = not self.debug_grid
@@ -496,7 +523,9 @@ class Game:
             elif key == pygame.K_SPACE:
                 self.use_from_backpack()
         elif scene == "card":
-            if key in QUICK_KEYS and QUICK_KEYS.index(key) < len(self.options):
+            if len(self.options) == 1 and key in (pygame.K_f,pygame.K_RETURN,pygame.K_SPACE) and (self.options[0].startswith("story_assist_") or self.options[0]=="story_skip_exit"):
+                self.resolve(self.options[0])
+            elif key in QUICK_KEYS and QUICK_KEYS.index(key) < len(self.options):
                 self.resolve(self.options[QUICK_KEYS.index(key)])
             elif key == pygame.K_m and self.card_event and not self.options:
                 self.open_map("card")
@@ -515,6 +544,7 @@ class Game:
         elif scene == "journal" and key == pygame.K_m:
             self.open_map("journal")
         elif scene == "death" and key == pygame.K_RETURN:
+            self.roll_traits()
             self.setup_run()
 
     def profile_key(self, key, modifiers):
@@ -636,7 +666,10 @@ class Game:
             self.scene="title"
         elif action == "outbreak_tree":
             self.outbreak.show_tree()
+        elif action == "roll_traits" and self.scene == "profile":
+            self.roll_traits()
         elif action == "customize":
+            self.roll_traits()
             self.outbreak_profile = False
             self.scene = "confirm" if self.resume_run else "profile"
             if self.scene == "profile":
@@ -645,6 +678,7 @@ class Game:
             self.scene = "profile"
             self.focus_name(True)
         elif action == "cancel_profile":
+            self.pending_traits=[]
             self.outbreak_profile = False
             self.focus_name(False)
             self.scene = "title"
@@ -682,6 +716,7 @@ class Game:
             self.run_state = None
             self.scene = "title"
         elif action == "again":
+            self.roll_traits()
             self.setup_run()
         elif action == "settings":
             self.previous, self.scene = self.scene, "settings"
@@ -695,6 +730,10 @@ class Game:
             self.set_fullscreen(not self.fullscreen)
         elif action == "sound":
             self.profile.sound = not self.profile.sound
+        elif action == "creator":
+            self.profile.creator = not self.profile.creator
+            self.apply_creator()
+            self.settings_save()
         elif action == "scares":
             self.profile.scares = not self.profile.scares
             self.pending_scare = self.scare_kind = None
@@ -706,7 +745,10 @@ class Game:
             value = int(parts[2]) if len(parts) == 3 else current + 1
             self.profile.appearance[part] = value % STYLE_LIMITS[part]
         elif action.startswith("choice/"):
-            self.resolve(action.split("/",1)[1])
+            choice = action.split("/",1)[1]
+            if self.scene == "card" and choice in self.options:
+                self.buttons.clear()
+                self.resolve(choice)
         elif action == "zoom":
             self.map_zoom = not self.map_zoom
             self.map_page = 0
@@ -759,6 +801,10 @@ class Game:
                      if label not in opened and not section.bounds.collidepoint(state.position))
 
     def update(self, dt):
+        if self.upgrade_fade:
+            combat,preview,left=self.upgrade_fade
+            self.upgrade_fade=(combat,preview,left-dt) if left>dt else None
+            return
         if self.scene == "combat":
             self.combat.update(dt)
             return
@@ -826,7 +872,7 @@ class Game:
             stroll(state, state.goal, contact, dt, self.collides, 24)
         if state.outbreak and not state.death:
             self.field.tick(dt)
-            if self.scene!="play":return
+            if self.scene!="play" or self.field.run.status=="upgrade":return
         if self.knife_windup and (state.death or state.infection_until):
             self.knife_windup = None
         if self.knife_windup and state.elapsed >= self.knife_windup[0]:
@@ -1076,7 +1122,8 @@ class Game:
         state = self.run_state
         if key in STORY_STEPS:
             goal_area = "campus" if state.goal_area in self.slots.outdoor_clues else state.goal_area
-            return state.outbreak and state.area == goal_area and key == state.goal and not state.ending
+            return (state.outbreak and state.area == goal_area and key == state.goal
+                    and not state.ending and not state.boss_plan.get("tracking"))
         if key == "mimic":
             return state.outbreak
         if key in ("room_detail", "lawn"):
@@ -1199,6 +1246,20 @@ class Game:
             return False
         return True
 
+    def is_story_target(self, kind, key):
+        state = self.run_state
+        if kind != "fixture":
+            return False
+        if state.boss_plan.get("tracking"):
+            return key in ("exit", "side_exit")
+        if state.cure_plan and state.area == state.goal_area:
+            if state.cure_box_point:
+                return key == "cure_box"
+            if state.cure_plan in WARD_PLANS and not state.ward_open:
+                return key == "ward_release"
+            return key == self.cure_exit()
+        return key == state.goal
+
     def nearest(self):
         current = self.run_state.position
         return min(
@@ -1206,7 +1267,8 @@ class Game:
              if self.fixture_is_available(candidate[1])
              and distance(current, candidate[2]) <= (143 if candidate[1].startswith("lure-") else 63 if candidate[0] == "door" else 46)
              and visible(current, candidate[2], self.collides)),
-            key=lambda candidate: (distance(current, candidate[2]),
+            key=lambda candidate: (not self.is_story_target(candidate[0],candidate[1]),
+                                   distance(current, candidate[2]),
                                    candidate[0] != "event_point" and candidate[1] not in
                                    ("cure_box", "service_hatch", "service_escape", "ward_release")),
             default=None,
@@ -1255,6 +1317,7 @@ class Game:
 
     def show(self, title, text, options=(), *, speaker="", quote=None, encounter=False, waypoint=None,
              **values):
+        self.buttons.clear()
         self.card = title, text
         self.card_started = pygame.time.get_ticks()
         self.card_values = values
@@ -1411,7 +1474,7 @@ class Game:
         state = self.run_state
         rng = Random(f"glass/{state.seed}/{state.window_crossings}")
         state.window_crossings += 1
-        if rng.random() < .30:
+        if rng.random() < .30 and not state.creator:
             state.injury_until = max(state.injury_until, state.elapsed + 14)
             self.notify("event.glass_injury")
         for key in state.team:
@@ -1722,6 +1785,8 @@ class Game:
     def route_hint(self):
         state = self.run_state
         if state.boss_plan.get("tracking"):
+            if state.area != "campus":
+                return self.field.t("先從出口回校道，再追上紅色標記","Exit to campus, then follow the red marker")
             name=self.field.t(*self.director.identity(state))
             return self.field.t(f"沿紅色記號追上{name}",f"Follow the red marker to {name}")
         if not state.outbreak:
@@ -1731,6 +1796,8 @@ class Game:
         if state.goal == "sealed" and not state.cure_plan and state.event_progress.get("confession"):
             return self.tr("route.sealed.service", place=self.campus_name(state.goal_area))
         if state.cure_plan:
+            if state.cure_box_point:
+                return self.field.t("先撿回掉落的解藥箱，再前往出口","Retrieve the dropped case before leaving")
             if state.cure_plan in WARD_PLANS and not state.ward_open:
                 return self.tr("route.find_ward_gate")
             gate = self.tr("fixture." + self.cure_exit())
@@ -1831,6 +1898,7 @@ class Game:
         self.show("actor."+key, "read."+key, options)
 
     def resolve(self, action):
+        self.buttons.clear()
         state = self.run_state
         if action in ("vote_1", "vote_2"):
             host = state.actors.get("stage_host")
@@ -2064,6 +2132,14 @@ class Game:
                 self.draw_final(mouse)
         elif self.scene == "settings":
             self.draw_settings(mouse)
+        if self.upgrade_fade and self.desktop:
+            from . import vfx_and_ui
+            combat,preview,left=self.upgrade_fade
+            alpha=left/.26
+            self.canvas.opacity(alpha*alpha*(3-2*alpha))
+            vfx_and_ui.upgrade(combat,(-1,-1),preview)
+            self.canvas.opacity(1.)
+            self.buttons.clear()
         if not self.desktop or self.scene in ("title","profile","confirm"): self.theme.post_process(self.canvas, pygame.time.get_ticks())
 
     def draw_tutorial(self, mouse):
@@ -2130,8 +2206,8 @@ class Game:
             self.button_key((661, 425, 239, 48), "new", "confirm", mouse, accent=True)
         else:
             self.shade()
-            self.frame((220, 88, 840, 545), self.tr("ui.profile"))
-            self.panel((257, 171, 257, 403), PANEL)
+            self.frame((220, 49, 840, 625), self.tr("ui.profile"))
+            self.panel((257, 158, 257, 409), PANEL)
             ink_hud.wash(self,(263,191,245,310),(124,61,42,167))
             look=self.profile.appearance
             row=int(bool(look.get("gender")))
@@ -2156,8 +2232,13 @@ class Game:
                 value = self.tr(f"hair.{style}") if part == "hair_style" else f"{style + 1}/{STYLE_LIMITS[part]}"
                 label = f'{self.tr("ui."+part)}  {value}'
                 self.button((x, y, 200, 41), label, "style/"+part, mouse)
-            self.button_key((570, 497, 422, 56), "depart", "start", mouse, accent=True)
-            self.button_key((570, 564, 422, 42), "back", "cancel_profile", mouse)
+            if not self.outbreak_profile:
+                if not self.pending_traits:
+                    self.roll_traits()
+                field_notes.trait_list(self,self.pending_traits,574,504,418)
+                self.button((272,586,229,44),self.field.t("重新抽取特質","Reroll traits"),"roll_traits",mouse)
+            self.button_key((570,586,135,44),"back","cancel_profile",mouse)
+            self.button_key((719,586,273,44),"depart","start",mouse,accent=True)
 
     def draw_menu_backdrop(self, tick):
         if self.interface.backdrop is not None:
@@ -2810,9 +2891,13 @@ class Game:
                 markers.append((project(self.slots.side_entries[area]), color))
             if area == state.goal_area and state.service_exit_open:
                 markers.append((project(self.slots.service_entries[area]), BLUE))
-            if area == state.goal_area:
+            if state.boss_plan.get("tracking"):
+                objective = project(room.entry)
+            elif area == state.goal_area:
                 if state.cure_plan:
-                    if state.cure_plan in WARD_PLANS and not state.ward_open:
+                    if state.cure_box_point:
+                        objective = project(state.cure_box_point)
+                    elif state.cure_plan in WARD_PLANS and not state.ward_open:
                         objective = project(self.slots.quarantine_doors[area])
                     else:
                         exits = {"exit": room.entry, "side_exit": self.slots.side_entries.get(area),
@@ -3006,6 +3091,9 @@ class Game:
     def draw_pause(self, mouse):
         self.shade()
         self.frame((424,132,432,465),self.tr("ui.pause"))
+        if self.run_state.traits:
+            self.panel((424,602,432,85),PANEL)
+            field_notes.trait_list(self,self.run_state.traits,445,628,391)
         self.fit_words(self.campus_name(self.run_state.area) if self.run_state.area!="campus" else self.field.t("校園","Campus"),(824,165),16,176,GOLD,anchor="midright")
         for i,(label,action,glyph) in enumerate((("resume_game","play","start"),("settings","settings","settings"),
                                                    ("save_title","title","resume"),("quit","quit","quit"))):
@@ -3022,12 +3110,15 @@ class Game:
             ("setting_display", self.tr("ui.setting_full" if self.fullscreen else "ui.setting_window"), "screen"),
             ("setting_audio", self.tr("ui.state_on" if self.profile.sound else "ui.state_off"), "sound"),
             ("setting_scares", self.tr("ui.state_on" if self.profile.scares else "ui.state_off"), "scares"),
+            ("creator", self.tr("ui.state_on" if self.profile.creator else "ui.state_off"), "creator"),
         )
         for i,(label,value,action) in enumerate(rows):
-            y = 194+i*77
-            self.panel((338,y,604,64),PANEL)
-            self.fit_words(self.tr("ui."+label),(358,y+31),18,221,PAPER,True,"midleft")
+            y = 182+i*64
+            self.panel((338,y,604,60),PANEL)
+            title = self.field.t("創作者模式・無敵","Creator mode · Invincible") if action == "creator" else self.tr("ui."+label)
+            self.fit_words(title,(358,y+31),18,250,GOLD if action=="creator" else PAPER,True,"midleft")
             self.button((626,y+9,295,46),value,action,mouse,keycap="F11" if action=="screen" else None)
+        self.lines(self.field.t("開啟後免疫傷害與感染，飽足和水分停止消耗。","Prevents damage, infection, hunger and thirst."),(352,518),15,255,MUTED)
         self.button_key((626, 522, 295, 47), "back", "settings_back", mouse, accent=True)
 
     def draw_story_card(self, mouse):
@@ -3063,7 +3154,12 @@ class Game:
         for i, action in enumerate(self.options):
             self.button((74 + i % columns * step, 451 + i // columns * 51, step - 12, 43),
                         self.tr("choice." + action), "choice/" + action, mouse, keycap=str(i+1))
-        self.button_key((986, 662, 220, 39), "close", "play", mouse, accent=not self.options)
+        if self.options:
+            self.fit_words(self.field.t("請點選回覆或按對應數字鍵，選定後才會繼續。","Choose a reply or press its number to continue."),
+                           (78,680),16,830,GOLD)
+            self.button((986,662,220,39),self.field.t("稍後再決定","Decide later"),"play",mouse,keycap="Esc")
+        else:
+            self.button_key((986,662,220,39),"close","play",mouse,accent=True)
 
     def draw_card(self, mouse):
         if self.card_event:

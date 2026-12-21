@@ -31,7 +31,7 @@ TELLS={
     "pool":("地上有毒，離開霧圈","Leave the spore cloud"),
     "signal":("摀住耳朵，離開聲源","Move away from the sound"),
     "call":("有人循聲靠近","The call is drawing them in"),
-    "rack":("推車滑過來了，避開兩側","Sidestep the carts"),
+    "rack":("避開推車的路線","Sidestep the carts"),
     "sweep":("推車橫過走道","Cart crossing the aisle"),
     "double":("連衝兩次，留好退路","Two lunges. Save a dodge"),
     "dash":("側身閃過衝撞","Sidestep the charge"),
@@ -97,6 +97,9 @@ class BossDirector:
 
     def terrain(self,plan,entry,collision):
         if "cover" in plan: return plan["cover"]
+        if self.game.run_state.area != "campus" and plan.get("furniture"):
+            plan.update(cover=[], material="cabinet")
+            return plan["cover"]
         rng=Random(plan["seed"]+int(plan["second"]))
         outside=self.game.run_state.area=="campus"
         covers=[]
@@ -107,10 +110,10 @@ class BossDirector:
             r=Rect(rng.randint(135,1085),rng.randint(186,538),w,21 if outside else 16)
             if r.inflate(190,136).collidepoint(entry): continue
             if any(r.inflate(196,142).colliderect(o) for o in covers):continue
-            if collision(r.inflate(44,36) if outside else r.inflate(19,17)): continue
+            if collision(r.inflate(44,36) if outside else r.inflate(120,120)): continue
             if not outside and r.inflate(94,80).collidepoint(doors.to_screen(self.game.rooms[self.game.run_state.area].entry)):continue
             covers.append(list(r))
-            if len(covers)>=(4 if outside else 2):break
+            if len(covers)>=(4 if outside else 1):break
         plan["cover"]=covers
         return covers
 
@@ -123,12 +126,14 @@ class BossDirector:
         point=g.slots.near(Vector2(start)+(240,175))
         plan.update(target=list(point),tracking=True,phase=2,hp=boss.hp,maximum=boss.max_hp)
         plan.pop("cover",None)
+        plan.pop("furniture",None)
         plan.pop("kit",None)
         from .campus_roguelike import snapshot
         s.combat_build=snapshot(battle)
         s.boss_save={}
         s.pending_fight=""
         g.combat.run=None
+        g.buttons.clear()
         g.field.bind(s)
         g.field.message("牠逃往校道，沿紅色標記追蹤","Follow the red marker to the campus road.")
         g.scene="play"
