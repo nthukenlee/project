@@ -15,7 +15,7 @@ from .audio import AudioManager
 from .constants import FPS, TILE, WINDOW_SIZE, WORLD_HEIGHT, WORLD_WIDTH
 from .content import CONSTRUCTION_SITES, OUTDOOR_STAGE, WATERS
 from .encounter_flow import EncounterFlow
-from .expedition import EXTRA_CLUES, MAIN_STEPS, MINUTE_SECONDS, NAMES, SIGNAL_MINUTE, STOP_MINUTE, STORY_STEPS
+from .expedition import DEMO_STEPS, EXTRA_CLUES, MAIN_STEPS, MINUTE_SECONDS, NAMES, SIGNAL_MINUTE, STOP_MINUTE, STORY_STEPS
 from .game_theme import FILE_EDGE, GameTheme
 from .interiors import create_rooms
 from .localization import Localizer
@@ -70,7 +70,7 @@ PASSAGE_LABELS = {
 }
 TUTORIAL_YARD = pygame.Rect(679, 232, 421, 228)
 QUICK_KEYS = (pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4, pygame.K_5, pygame.K_6, pygame.K_7)
-QUICKBAR_ITEMS = ("food", "water", "bat", "knife", "bandage", "bike", "key")
+QUICKBAR_ITEMS = ("food", "water", "knife", "bandage", "bike", "key")
 QUICKBAR_LIMIT = 5
 BACKPACK_USABLE = ("food", "water", "bandage", "bike")
 PALETTE = ((219,157,111), (106,172,198), (190,139,86), (232,192,105), (150,169,151), (195,201,216), (226,191,172))
@@ -305,7 +305,7 @@ class Game:
         self.pending_scare = self.scare_kind = None
         self.scare_time = self.scare_ready = 0.
         self.upgrade_fade = None
-        self.run_state = self.slots.new(seed)
+        self.run_state = self.slots.new(seed, demo_mode=self.profile.demo_mode)
         initialize(self.run_state,self.mode)
         self.run_state.traits = self.pending_traits or []
         self.pending_traits = []
@@ -728,6 +728,9 @@ class Game:
             self.localizer.set_language(self.profile.language)
         elif action == "screen":
             self.set_fullscreen(not self.fullscreen)
+        elif action == "demo_mode":
+            self.profile.demo_mode = not self.profile.demo_mode
+            self.settings_save()
         elif action == "sound":
             self.profile.sound = not self.profile.sound
         elif action == "creator":
@@ -1541,6 +1544,9 @@ class Game:
         if step == "manifest":
             self.show(title, "route.manifest.text", ("story_keep_bandage", "story_send_bandage"))
         elif step == "sealed":
+            if tuple(state.route) == DEMO_STEPS:
+                self.finish_cure_ending(ENDING)
+                return
             if state.cure_plan:
                 self.notify("event.cure_exit_ready")
                 return
@@ -2776,8 +2782,7 @@ class Game:
             self.interface.keycap(self.canvas, str(index+1), (rect.x+4,rect.y+5,17,17), selected=selected)
             color = PALETTE[index] if state.pack[item] else MUTED
             self.gear_icon(item, (rect.centerx,rect.y+27), color)
-            count = state.bat_uses if item == "bat" and state.pack[item] else state.pack[item]
-            self.interface.mono(self.canvas, count, (rect.right-5,rect.bottom-10), 12, color, "midright")
+            self.interface.mono(self.canvas, state.pack[item], (rect.right-5,rect.bottom-10), 12, color, "midright")
         self.button_key((bar.right-115, bar.y+8, 107, 51), "backpack", "backpack", mouse, keycap="B")
         hovered = next((GEAR[index] for index, rect in self.hotbar.items() if rect.collidepoint(mouse)), current)
         label = self.tr("gear."+hovered)
@@ -2824,9 +2829,6 @@ class Game:
         self.fit_words(self.tr("gear."+item), (729,242), 24, 290, PAPER, True, "midleft")
         self.words(self.tr("inventory.count", count=amount), (699,280), 17, MUTED)
         y = 314
-        if item == "bat" and amount:
-            self.words(self.tr("inventory.durability", count=state.bat_uses), (699,y), 16, GOLD)
-            y += 32
         tip=self.tr("gear_tip."+item)
         if item=="bandage" and state.outbreak:
             tip=self.field.t("背包備用繃帶。回復 30 生命，降低 15 感染，也能在對話時替受傷同伴包紮。與戰鬥配裝的繃帶分開計算。","Reserve bandage. Restore 30 HP and remove 15 infection, or help an injured companion in dialogue. Separate from combat charges.")
@@ -3104,22 +3106,23 @@ class Game:
     def draw_settings(self, mouse):
         self.draw_menu_backdrop(pygame.time.get_ticks())
         self.shade((9,16,23,133))
-        self.frame((310, 111, 660, 488), self.tr("ui.settings"))
+        self.frame((310, 75, 660, 565), self.tr("ui.settings"))
         rows = (
             ("setting_language", "繁體中文" if self.localizer.language=="zh_TW" else "English", "language"),
             ("setting_display", self.tr("ui.setting_full" if self.fullscreen else "ui.setting_window"), "screen"),
+            ("setting_demo", self.tr("ui.state_on" if self.profile.demo_mode else "ui.state_off"), "demo_mode"),
             ("setting_audio", self.tr("ui.state_on" if self.profile.sound else "ui.state_off"), "sound"),
             ("setting_scares", self.tr("ui.state_on" if self.profile.scares else "ui.state_off"), "scares"),
             ("creator", self.tr("ui.state_on" if self.profile.creator else "ui.state_off"), "creator"),
         )
         for i,(label,value,action) in enumerate(rows):
-            y = 182+i*64
-            self.panel((338,y,604,60),PANEL)
+            y = 146+i*57
+            self.panel((338,y,604,52),PANEL)
             title = self.field.t("創作者模式・無敵","Creator mode · Invincible") if action == "creator" else self.tr("ui."+label)
-            self.fit_words(title,(358,y+31),18,250,GOLD if action=="creator" else PAPER,True,"midleft")
-            self.button((626,y+9,295,46),value,action,mouse,keycap="F11" if action=="screen" else None)
-        self.lines(self.field.t("開啟後免疫傷害與感染，飽足和水分停止消耗。","Prevents damage, infection, hunger and thirst."),(352,518),15,255,MUTED)
-        self.button_key((626, 522, 295, 47), "back", "settings_back", mouse, accent=True)
+            self.fit_words(title,(358,y+27),18,250,GOLD if action=="creator" else PAPER,True,"midleft")
+            self.button((626,y+4,295,44),value,action,mouse,keycap="F11" if action=="screen" else None)
+        self.lines(self.field.t("開啟後免疫傷害與感染，飽足和水分停止消耗。","Prevents damage, infection, hunger and thirst."),(352,505),15,255,MUTED)
+        self.button_key((626, 558, 295, 45), "back", "settings_back", mouse, accent=True)
 
     def draw_story_card(self, mouse):
         # Reframe the live scene around the conversation, without advancing the simulation.

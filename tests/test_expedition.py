@@ -11,10 +11,10 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 import pygame
 
 from nthu_adventure.expedition import (
-    DARK_MINUTE, DECISIONS, ENEMY_SPEED, EVENTS, EXTRA_CLUES, MAIN_STEPS, MAX_OUTDOOR_EVENTS, MAX_ROUTE_STOPS,
+    DARK_MINUTE, DECISIONS, DEMO_ROOMS, DEMO_STEPS, ENEMY_SPEED, EVENTS, EXTRA_CLUES, MAIN_STEPS, MAX_OUTDOOR_EVENTS, MAX_ROUTE_STOPS,
     MIN_OUTDOOR_EVENTS, MIN_ROUTE_STOPS, MINUTE_SECONDS, OUTBREAK_SITES, OUTDOOR_CLUES,
     OUTDOOR_POINTS, ROOM_EVENTS, SIGNAL_MINUTE, START_MINUTE, STOP_MINUTE,
-    Encounter, choose_events, main_route, outbreak_site, valid_route,
+    Encounter, choose_events, demo_route, main_route, outbreak_site, valid_route,
 )
 from nthu_adventure.survival import Run, body, nearby_targets, simulate, Actor
 from nthu_adventure.survival_game import Game, INCIDENT_LENGTH, INTRO_LENGTH, INTRO_WEATHER_AT, MAP_FOCUS
@@ -400,6 +400,13 @@ class ExpeditionTests(unittest.TestCase):
         self.assertEqual(saved.incident_site, r.incident_site)
         self.assertEqual(saved.goal, tuple(r.route)[3])
         self.assertEqual(tuple(saved.route), tuple(r.route))
+
+    def test_demo_route_has_three_unique_building_stops(self):
+        route = demo_route()
+        self.assertEqual(tuple(route), DEMO_STEPS)
+        self.assertEqual(tuple(route.values()), DEMO_ROOMS)
+        self.assertTrue(valid_route(route))
+        self.assertIsNone(Run(1, (0, 0), route=route).alternate_clue_site())
 
     def test_expanding_old_roster_keeps_resolved_events_and_outdoor_choices(self):
         from dataclasses import asdict

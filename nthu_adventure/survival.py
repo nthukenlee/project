@@ -17,8 +17,8 @@ from pygame import Vector2
 from .constants import APP_FOLDER, WORLD_HEIGHT, WORLD_WIDTH
 from .content import BUILDINGS, CONSTRUCTION_SITES, ROADS, SPAWN_TILE, STAGE_HOST_TILE, WALKWAYS, tile_center
 from .expedition import (
-    ENEMY_SPEED, MAIN_STEPS, MINUTE_SECONDS, NAMES, OUTBREAK_SITES, OUTDOOR_CLUES, ROOM_EVENTS,
-    SIGNAL_MINUTE, START_MINUTE, STOP_MINUTE, STORY_STEPS, Encounter, choose_events, main_route,
+    DEMO_STEPS, ENEMY_SPEED, MAIN_STEPS, MINUTE_SECONDS, NAMES, OUTBREAK_SITES, OUTDOOR_CLUES, ROOM_EVENTS,
+    SIGNAL_MINUTE, START_MINUTE, STOP_MINUTE, STORY_STEPS, Encounter, choose_events, demo_route, main_route,
     outbreak_site, valid_route,
 )
 
@@ -34,9 +34,9 @@ PATIENT_ZERO_CHANCE = 4
 STORY_ROOMS = ("education", "main_library", "xin_hall")
 LOCATIONS = tuple(ROOM_EVENTS)
 CAMPUS_BUILDINGS = {b["id"]: b for b in BUILDINGS}
-GEAR = ("food", "water", "bat", "key", "bike", "knife", "bandage")
-BAT_DURABILITY = 8
-WEAPON_STATS = {"bat": (82, 22, 2), "knife": (47, 11, 1)}
+GEAR = ("food", "water", "key", "bike", "knife", "bandage")
+PREVIOUS_GEAR = ("food", "water", "bat", "key", "bike", "knife", "bandage")
+WEAPON_STATS = {"knife": (47, 11, 1)}
 CROUCH_SPEED = 77
 HEAVY_KNIFE = (50, 25, 3)
 OLD_GEAR = ("food", "water", "bat", "lamp", "cell", "bike")
@@ -89,6 +89,7 @@ INDOOR_WEATHER = WeatherEffects()
 class Profile:
     language: str = "zh_TW"
     fullscreen: bool = False
+    demo_mode: bool = False
     sound: bool = True
     scares: bool = True
     name: str = ""
@@ -194,7 +195,6 @@ class Run:
     intro: bool = True
     observations: list = field(default_factory=list)
     pack: dict = field(default_factory=lambda: dict.fromkeys(GEAR, 0))
-    bat_uses: int = BAT_DURABILITY
     hunger: float = 100
     thirst: float = 100
     riding: bool = False
@@ -443,7 +443,7 @@ class Run:
         return False
 
     def alternate_clue_site(self):
-        if len(self.route) == len(MAIN_STEPS):
+        if tuple(self.route) in (MAIN_STEPS, DEMO_STEPS):
             return None
         checkpoint = tuple(self.route)[2]
         current = self.route[checkpoint]
@@ -462,10 +462,8 @@ class Run:
         self.drain_needs(seconds)
 
     def add_gear(self, item):
-        if item in ("key", "bike", "bat", "knife"):
+        if item in ("key", "bike", "knife"):
             self.pack[item] = 1
-            if item == "bat":
-                self.bat_uses = BAT_DURABILITY
         else:
             self.pack[item] += 1
 
@@ -473,6 +471,7 @@ class Run:
     def read(cls, payload):
         payload = dict(payload)
         payload.pop("battery", None)
+        payload.pop("bat_uses", None)
         payload.pop("lamp_on", None)
         old_exit_prepared = payload.pop("evacuation_report", False)
         legacy_exit = "exit_prepared" not in payload
@@ -485,10 +484,12 @@ class Run:
         if "lamp" in payload["pack"] or "cell" in payload["pack"]:
             slot = payload.get("selected", 0)
             selected = OLD_GEAR[slot] if 0 <= slot < len(OLD_GEAR) else "food"
-            payload["selected"] = GEAR.index(selected) if selected in GEAR else 0
-            payload["pack"] = {item: payload["pack"].get(item, 0) for item in GEAR}
         else:
-            payload["pack"] = {**dict.fromkeys(GEAR, 0), **payload["pack"]}
+            saved_gear = PREVIOUS_GEAR if "bat" in payload["pack"] else GEAR
+            slot = payload.get("selected", 0)
+            selected = saved_gear[slot] if 0 <= slot < len(saved_gear) else "food"
+        payload["selected"] = GEAR.index(selected) if selected in GEAR else 0
+        payload["pack"] = {item: payload["pack"].get(item, 0) for item in GEAR}
         state = cls(**payload)
         state.event_progress.pop("waypoint", None)
         if state.patient_zero:
@@ -501,8 +502,11 @@ class Run:
             if actor["status"] == "bitten":
                 actor["infection"] = min(INFECTION_SECONDS, actor["infection"])
             state.actors[key] = Actor(**actor)
-        state.caches = [Cache(**{**value, "item": "" if value["item"] in ("lamp", "cell") else value["item"]})
-                        for value in state.caches]
+        state.caches = [
+            Cache(**{**value, "item": "" if value["item"] in ("lamp", "cell", "bat") else value["item"]})
+            for value in state.caches
+            if not (value["item"] == "bat" and value.get("container", "cabinet") == "ground")
+        ]
         state.projectiles = [Projectile(**value) for value in state.projectiles]
         state.encounters = {key: Encounter(**value) for key, value in state.encounters.items()}
         if legacy_exit and any(e.status == "resolved" and e.outcome == "route_verified"
@@ -894,7 +898,7 @@ class CampusSlots:
     def place_supplies(self, run):
         rng = Random(f"stocked-rooms/{run.seed}")
         starts = self.start_rooms
-        early = ["water", "food", "water", "bat"]
+        early = ["water", "food", "water"]
         rng.shuffle(early)
         rooms = [key for key in self.containers if key not in starts]
         rng.shuffle(rooms)
@@ -920,15 +924,10 @@ class CampusSlots:
         rng.shuffle(spare)
         for cache, item in zip(spare, extras):
             cache.item = item
-        bat_point = (51 * 32 + 16, 42 * 32 + 16)
-        caches.append(Cache("campus/materials_lab_court/bat", "campus", bat_point, "bat", container="ground"))
         return caches
 
     def restore_supplies(self, run):
         if run.supply_layout >= 2:
-            if not any(cache.id == "campus/materials_lab_court/bat" for cache in run.caches):
-                bat_point = (51 * 32 + 16, 42 * 32 + 16)
-                run.caches.append(Cache("campus/materials_lab_court/bat", "campus", bat_point, "bat", container="ground"))
             missing = self.containers.keys() - {cache.area for cache in run.caches}
             for area in sorted(missing):
                 rng = Random(f"expanded-campus-supplies/{run.seed}/{area}")
@@ -1077,14 +1076,14 @@ class CampusSlots:
                                                     concealed=True)
         run.access_ready = True
 
-    def new(self, seed=None):
+    def new(self, seed=None, *, demo_mode=False):
         seed = SystemRandom().getrandbits(63) if seed is None else seed
         rng = Random(seed)
         patient_zero = Random(f"patient-zero/{seed}").randrange(100) < PATIENT_ZERO_CHANCE
         initial_weather = Random(f"weather-start/{seed}").choices(tuple(WEATHER_WEIGHTS),
                                                                   weights=tuple(WEATHER_WEIGHTS.values()))[0]
         run = Run(seed, self.start, encounters=choose_events(seed), patient_zero=patient_zero,
-                  weather_kind=initial_weather)
+                  weather_kind=initial_weather, route=demo_route() if demo_mode else {})
         self.restore_supplies(run)
         kinds = (["hunter"] * 17 + ["hidden"] * 6 + ["stalker"] * 4 + ["thrower"] * 3)
         rng.shuffle(kinds)
@@ -1154,38 +1153,25 @@ def use_gear(run, item, collides, *, heavy=False, heading=None):
         run.stamina -= effort
         direction = heading if heading is not None else Vector2(FACING[run.facing])
         targets = sorted(nearby_targets(run, run.area), key=lambda pair: distance(pair[1].position, run.position))
-        hit = False
         for key, enemy in targets:
             if not enemy.infected:
                 continue
             delta = Vector2(enemy.position) - run.position
-            if item == "bat" and delta.length_squared() < 175**2:
-                enemy.alerted = 4
-                enemy.chasing = True
             if delta.length_squared() <= reach**2 and delta.dot(direction) >= -5 and visible(run.position, enemy.position, collides):
-                hit = True
                 enemy.weapon_damage += damage
                 defeated = enemy.weapon_damage >= (5 if enemy.kind == "stalker" else 4)
                 enemy.windup = 0
                 enemy.throw_target = ()
-                enemy.stunned = 1.65 if item == "bat" else .9 if heavy else .58
+                enemy.stunned = .9 if heavy else .58
                 enemy.concealed = False
                 enemy.chasing = False
                 enemy.moving = False
-                if item == "bat" and not defeated:
-                    enemy.position = tuple(move(enemy.position, direction * 60, collides))
                 if defeated:
                     enemy.status = "gone"
                 if enemy.carried_key:
                     enemy.carried_key = False
                     run.caches.append(Cache(f"drop/{key}", run.area, enemy.position, "key", container="dropped_key"))
-                if item == "knife":
-                    break
-        if hit and item == "bat":
-            run.bat_uses -= 1
-            if run.bat_uses <= 0:
-                run.pack["bat"] = 0
-                return "bat_broken"
+                break
     return f"used_{item}_heavy" if item == "knife" and heavy else f"used_{item}"
 
 

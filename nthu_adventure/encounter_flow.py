@@ -211,9 +211,6 @@ class EncounterFlow:
                 state.add_gear("bandage")
         else:
             guard = state.actors.get(mission["guard"])
-            if kind == "rescue_bat" and guard and not guard.stunned:
-                self.game.notify("event.stun_guard_first")
-                return
             if len(state.team) >= 2:
                 self.game.notify("event.team_full")
                 return
@@ -347,9 +344,6 @@ class EncounterFlow:
         if action.startswith("rescue_"):
             if len(state.team) >= 2:
                 game.notify("event.team_full")
-                return None
-            if action == "rescue_bat" and not state.pack["bat"]:
-                game.notify("event.empty_bat")
                 return None
             near, far = game.slots.event_points[state.area]
             person.position = tuple(near if action == "rescue_bat" else far)

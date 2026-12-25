@@ -1,5 +1,6 @@
 from collections import defaultdict, deque
 from array import array
+from dataclasses import asdict
 import math
 import os
 from pathlib import Path
@@ -17,7 +18,7 @@ from nthu_adventure.quarantine import TING_AN
 from nthu_adventure.survival import (
     Actor, BREACH_ENDING, CAMPUS_BUILDINGS, COMPANION_ENDING, ENDING, EVACUATION_ENDING, GEAR, INFECTION_SECONDS, KINDS,
     MUTATION_DELAY, MUTATIONS, PATIENT_ZERO_CHANCE, PATIENT_ZERO_ENDING, SPREAD_DELAY, STOCK_ENDING,
-    WARD_ENDING, WARD_STOCK_ENDING,
+    PREVIOUS_GEAR, WARD_ENDING, WARD_STOCK_ENDING, Cache,
     Projectile, Run, RunStore, body, change_area, move, simulate, use_gear, visible,
 )
 from nthu_adventure.survival_game import (
@@ -52,6 +53,7 @@ class LastReportTest(unittest.TestCase):
         cls.addClassCleanup(pygame.quit)
 
     def setUp(self):
+        self.game.profile.demo_mode = False
         self.game.begin(400)
         self.game.finish_intro()
         self.game.localizer.set_language("zh_TW")
@@ -61,6 +63,48 @@ class LastReportTest(unittest.TestCase):
         combat = patch.object(self.game.combat, "start", return_value=False)
         combat.start()
         self.addCleanup(combat.stop)
+
+    def test_demo_mode_ends_after_interacting_with_three_buildings(self):
+        from nthu_adventure.expedition import DEMO_ROOMS, DEMO_STEPS
+
+        game = self.game
+        game.profile.demo_mode = True
+        game.begin(735)
+        game.finish_intro()
+        run = game.run_state
+        self.assertEqual(tuple(run.route), DEMO_STEPS)
+        self.assertEqual(tuple(run.route.values()), DEMO_ROOMS)
+        run.start_outbreak()
+
+        for step, area in run.route.items():
+            run.area = area
+            run.position = game.rooms[area].story_point
+            self.assertTrue(game.fixture_is_available(step))
+            game.read_story(step)
+            if step == "manifest":
+                self.assertEqual(game.scene, "card")
+                game.resolve("story_keep_bandage")
+                self.assertIn(step, run.observations)
+            elif step == "echo_log":
+                self.assertEqual(game.scene, "card")
+                self.assertIn(step, run.observations)
+                game.key(pygame.K_RETURN)
+            else:
+                self.assertEqual(game.scene, "ending")
+
+        self.assertEqual(run.ending, ENDING)
+
+    def test_demo_mode_toggle_is_visible_and_saved_from_settings(self):
+        game = self.game
+        game.previous = "title"
+        game.scene = "settings"
+        game.draw((0, 0))
+        positions = {action: rect.y for rect, action, _ in game.buttons}
+        self.assertLess(positions["screen"], positions["demo_mode"])
+        self.assertLess(positions["demo_mode"], positions["sound"])
+        game.action("demo_mode")
+        self.assertTrue(game.profile.demo_mode)
+        self.assertTrue(game.store.profile().demo_mode)
 
     def test_food_court_stage_vote_and_construction_closure(self):
         game = self.game
@@ -208,7 +252,8 @@ class LastReportTest(unittest.TestCase):
         pos = pygame.Vector2(left)
         for point in route[1:]:
             pos = move(pos, pygame.Vector2(point) - pos, world.collides)
-        self.assertEqual(tuple(pos), right)
+        self.assertAlmostEqual(pos.x, right[0])
+        self.assertAlmostEqual(pos.y, right[1])
 
         run = Run(81, above_left)
         infected = Actor("hunter", left, status="hostile")
@@ -255,14 +300,14 @@ class LastReportTest(unittest.TestCase):
         self.assertEqual([c.position for c in first.caches], [c.position for c in repeat.caches])
         self.assertNotEqual([c.position for c in first.caches], [c.position for c in other.caches])
         self.assertNotEqual(first.actors["enemy_0"].position, other.actors["enemy_0"].position)
-        self.assertEqual({c.item for c in first.caches[:4]}, {"water", "food", "bat"})
+        self.assertNotIn("bat", {cache.item for cache in first.caches})
         self.assertEqual({a.kind for a in first.actors.values() if a.infected}, set(KINDS))
         self.assertGreater(sum(a.infected for a in first.actors.values()), 33)
         g.run_state.position = next(a.position for a in g.run_state.actors.values() if a.infected)
         g.draw((0, 0))
-        self.assertEqual({cache.area for cache in first.caches}, set(g.rooms) | {"campus"})
+        self.assertEqual({cache.area for cache in first.caches}, set(g.rooms))
         self.assertGreaterEqual(sum(bool(cache.item) for cache in first.caches), 40)
-        self.assertEqual({cache.area for cache in first.caches if cache.item}, set(g.rooms) | {"campus"})
+        self.assertEqual({cache.area for cache in first.caches if cache.item}, set(g.rooms))
         self.assertTrue(any(not cache.item for cache in first.caches))
         for area, room in g.rooms.items():
             cache = next(cache for cache in first.caches if cache.area == area)
@@ -472,15 +517,26 @@ class LastReportTest(unittest.TestCase):
         saved.thirst = .001
         self.assertEqual(simulate(saved, .02, pygame.Vector2(), False, lambda _: False), ["thirst"])
 
-    def test_bat_can_kill_and_break_while_the_knife_has_shorter_reach(self):
+    def test_damageable_bat_is_removed_from_exploration_and_old_saves(self):
         game = self.game
         run = game.run_state
-        bat = next(cache for cache in run.caches if cache.id == "campus/materials_lab_court/bat")
-        self.assertEqual(bat.area, "campus")
-        self.assertEqual(tuple(v // 32 for v in bat.position), (51, 42))
+        self.assertNotIn("bat", GEAR)
+        self.assertNotIn("bat", run.pack)
+        self.assertTrue(all(cache.item != "bat" for cache in run.caches))
+
+        payload = asdict(run)
+        payload["selected"] = PREVIOUS_GEAR.index("knife")
+        payload["pack"]["bat"] = 1
+        payload["bat_uses"] = 3
+        payload["caches"].append(asdict(Cache("old_bat", "campus", (100, 100), "bat", container="ground")))
+        restored = Run.read(payload)
+        self.assertEqual(restored.selected, GEAR.index("knife"))
+        self.assertNotIn("bat", restored.pack)
+        self.assertTrue(all(cache.item != "bat" for cache in restored.caches))
+        self.assertNotIn("old_bat", {cache.id for cache in restored.caches})
+
         run.position = (100, 100)
         run.facing = "right"
-        run.add_gear("bat")
         enemy = Actor("hunter", (150, 100), status="hostile", carried_key=True)
         run.actors = {"target": enemy}
         run.add_gear("knife")
@@ -489,19 +545,12 @@ class LastReportTest(unittest.TestCase):
         enemy.position = (141, 100)
         self.assertEqual(use_gear(run, "knife", lambda _: False), "used_knife")
         self.assertGreater(enemy.weapon_damage, 0)
-        enemy.position = (195, 100)
-        run.bat_uses = 2
-        self.assertEqual(use_gear(run, "bat", lambda _: False), "used_bat")
-        self.assertEqual(run.bat_uses, 2)
-        enemy.position = (150, 100)
-        self.assertEqual(use_gear(run, "bat", lambda _: False), "used_bat")
-        self.assertGreater(enemy.position[0], 150)
-        self.assertGreater(enemy.stunned, 0)
-        enemy.position = (150, 100)
-        self.assertEqual(use_gear(run, "bat", lambda _: False), "bat_broken")
-        self.assertEqual(enemy.status, "gone")
-        self.assertEqual(run.pack["bat"], 0)
         self.assertEqual(len([cache for cache in run.caches if cache.id == "drop/target"]), 1)
+
+    def test_quickbar_draws_without_removed_bat_inventory_slot(self):
+        game = self.game
+        self.assertNotIn("bat", game.run_state.pack)
+        game.draw((0, 0))
 
     def test_indoor_bandages_keys_and_daytime_npc_conversation(self):
         game = self.game
@@ -1155,7 +1204,7 @@ class LastReportTest(unittest.TestCase):
             run.add_gear(item)
         game.draw((0, 0))
         self.assertEqual(len(game.hotbar), 5)
-        self.assertNotIn(GEAR.index("bike"), game.hotbar)
+        self.assertNotIn(GEAR.index("key"), game.hotbar)
         backpack = next(rect for rect, action, _ in game.buttons if action == "backpack")
         game.click(backpack.center, 1)
         self.assertEqual(game.scene, "backpack")
@@ -1568,7 +1617,7 @@ class LastReportTest(unittest.TestCase):
         original = run.caches.copy()
         original[0].taken = True
         g.slots.restore_supplies(run)
-        self.assertEqual({cache.area for cache in run.caches}, {*g.rooms,"campus"})
+        self.assertEqual({cache.area for cache in run.caches}, set(g.rooms))
         self.assertEqual(run.caches[:len(original)],original)
         count = len(run.caches)
         g.slots.restore_supplies(run)

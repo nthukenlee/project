@@ -313,7 +313,7 @@
       "choices": {
         "1": {
           "operation": "effort",
-          "arg": "15:bat"
+          "arg": "15:bandage"
         },
         "2": {
           "operation": "sound_decoy",

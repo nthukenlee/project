@@ -6,7 +6,11 @@ from . import graphics as pygame
 from .ui import glyph
 
 from .constants import ROOT, TILE, WINDOW_SIZE
-from .content import BUILDINGS, ISLANDS, LANDSCAPES, OUTDOOR_STAGE, ROADS, SPORTS_FIELDS, WALKWAYS, WATERS
+from .content import (
+    BUILDINGS, ISLANDS, LANDSCAPES, OUTDOOR_STAGE, ROADS, SPORTS_FIELDS,
+    SPORTS_FIELD_TRACK_SCALE, WALKWAYS, WATERS,
+)
+from .geometry import draw_stadium_track
 
 INK = (13, 21, 21)
 PANEL = (21, 32, 31)
@@ -89,8 +93,8 @@ def campus_atlas(bounds, size, scale, colors):
         polygon(feature, colors.grass, colors.contour)
     for spec in SPORTS_FIELDS:
         rect = pygame.Rect(pixel((spec.x, spec.y)), (spec.w*TILE*scale, spec.h*TILE*scale))
-        pygame.draw.rect(surface, colors.grass, rect, border_radius=12)
-        pygame.draw.rect(surface, colors.contour, rect.inflate(-8, -8), 1, border_radius=9)
+        draw_stadium_track(surface, rect, colors.grass, scale,
+                           track_scale=SPORTS_FIELD_TRACK_SCALE)
 
     features = [(road, [pixel(p) for p in road["points"]]) for road in ROADS + WALKWAYS]
     for edge in (True, False):

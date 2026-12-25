@@ -14,12 +14,38 @@ from nthu_adventure.constants import SAVE_VERSION,TILE,MAP_COLS,MAP_ROWS
 from nthu_adventure.state import GameState,QuestSystem,migrate_save
 from nthu_adventure.savegame import SaveManager
 from nthu_adventure.localization import Localizer
-from nthu_adventure.geometry import pixel_points, smooth_path
+from nthu_adventure.geometry import (
+    draw_stadium_track, pixel_points, smooth_path, stadium_track_bounds,
+)
 
 TEMP_ROOT=Path(__file__).resolve().parents[1]/'work'/'test-temp'
 TEMP_ROOT.mkdir(parents=True,exist_ok=True)
 
 class ContentTests(unittest.TestCase):
+    def test_sports_field_is_scaled_with_semicircular_ends_and_outer_anchor(self):
+        field = content.SPORTS_FIELDS[0]
+        rect = pygame.Rect(220, 300, field.w * TILE, field.h * TILE)
+        surface = pygame.Surface((900, 1000))
+        surface.fill((0, 0, 0))
+
+        draw_stadium_track(surface, rect, (142, 164, 123),
+                           track_scale=content.SPORTS_FIELD_TRACK_SCALE)
+        bounds = stadium_track_bounds(field.pixels(),
+                                      track_scale=content.SPORTS_FIELD_TRACK_SCALE)
+        original_bounds = stadium_track_bounds(
+            (field.x * TILE, field.y * TILE, field.w * TILE, 16.8 * TILE),
+            track_scale=content.SPORTS_FIELD_TRACK_SCALE,
+        )
+
+        self.assertAlmostEqual(field.w / 15, .8)
+        self.assertAlmostEqual(field.h / 16.8, .8)
+        self.assertEqual(bounds.topleft, (42 * TILE, 59 * TILE))
+        self.assertEqual(bounds.width, original_bounds.width)
+        self.assertEqual(original_bounds.height - bounds.height,
+                         int(16.8 * TILE) - int(field.h * TILE))
+        self.assertEqual(surface.get_at((rect.centerx, rect.top - 100))[:3], (142, 164, 123))
+        self.assertEqual(surface.get_at((rect.centerx, rect.top - 216))[:3], (157, 78, 60))
+
     def test_roads_are_sampled_as_bounded_smooth_paths(self):
         points = [(0, 0), (10, 10), (20, 0)]
         smooth = smooth_path(points, spacing=2)

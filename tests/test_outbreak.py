@@ -21,6 +21,11 @@ class OutbreakRunTests(unittest.TestCase):
         run.begin()
         return run
 
+    def test_outbreak_still_starts_with_its_fixed_bat(self):
+        run = OutbreakRun(41, Progress())
+        self.assertEqual(run.weapon, "bat")
+        self.assertIn("bat", run.weapons)
+
     def clear_combat(self, run, bosses):
         for _ in range(2000):
             if run.status == "upgrade":

@@ -4,9 +4,16 @@ import math
 import random
 from . import graphics as pygame
 from .constants import ROOT, TILE, WORLD_WIDTH, WORLD_HEIGHT, INTERNAL_WIDTH, INTERNAL_HEIGHT
-from .content import BUILDINGS, DORMS, ARCHITECTURE, LANDSCAPES, SCENERY_POINTS, ROADS, WATERS, ISLANDS, WALKWAYS, LAKE_FEATURES, SPORTS_FIELDS, MAIN_GATE_TILE, NPCS, tile_center
+from .content import (
+    BUILDINGS, DORMS, ARCHITECTURE, LANDSCAPES, SCENERY_POINTS, ROADS, WATERS,
+    ISLANDS, WALKWAYS, LAKE_FEATURES, SPORTS_FIELDS, SPORTS_FIELD_TRACK_SCALE,
+    MAIN_GATE_TILE, NPCS, tile_center,
+)
 from .content import OUTDOOR_STAGE
-from .geometry import pixel_points, smooth_path, smooth_polygon, stroke, distance_to_path
+from .geometry import (
+    pixel_points, smooth_path, smooth_polygon, stroke, distance_to_path,
+    draw_stadium_track, stadium_track_bounds,
+)
 from .architecture import tsinghua_lab, life_science_2
 from .character_art import figure
 from .game_theme import contact_shadow
@@ -528,16 +535,14 @@ class PaperWorld:
                          (53*TILE,44*TILE),(57*TILE,44*TILE),3)
         for field in SPORTS_FIELDS:
             rect=pygame.Rect(field.pixels())
-            pygame.draw.rect(self.ground,(167,139,112),rect.inflate(10,10),border_radius=12)
-            pygame.draw.rect(self.ground,(142,164,123),rect)
-            pygame.draw.rect(self.ground,(237,232,211),rect.inflate(-20,-20),2)
-            pygame.draw.line(self.ground,(237,232,211),(rect.centerx,rect.top+10),(rect.centerx,rect.bottom-10),2)
-            pygame.draw.circle(self.ground,(237,232,211),rect.center,35,2)
+            draw_stadium_track(self.ground,rect,(142,164,123),
+                               track_scale=SPORTS_FIELD_TRACK_SCALE)
         self.draw_outdoor_stage()
         for building in BUILDINGS: self._building(building,rng)
         forbidden=list(self.collision_rects)
         forbidden += [pygame.Rect(b['rect'].pixels()).inflate(140,180) for b in BUILDINGS]
-        forbidden += [pygame.Rect(v.pixels()).inflate(12,12) for v in SPORTS_FIELDS]
+        forbidden += [stadium_track_bounds(v.pixels(), track_scale=SPORTS_FIELD_TRACK_SCALE)
+                       for v in SPORTS_FIELDS]
         forbidden.append(pygame.Rect(OUTDOOR_STAGE.pixels()).inflate(110,120))
         forbidden += [pygame.Rect(48*TILE,40*TILE,9*TILE,9*TILE)]
         forbidden += [pygame.Rect(round(self.door(b).x)-60,round(self.door(b).y)-15,120,120) for b in BUILDINGS]

@@ -15,6 +15,8 @@ OUTDOOR_POINTS = DECISIONS["outdoor"]
 OUTDOOR_CLUES = DATA["outdoor_clues"]
 EVENTS = {**DATA["events"], **DECISIONS["events"]}
 MAIN_STEPS = ("manifest", "echo_log", "lock_log", "sealed")
+DEMO_STEPS = ("manifest", "echo_log", "sealed")
+DEMO_ROOMS = ("education", "main_library", "xin_hall")
 EXTRA_CLUES = ("marked_map", "arrival_times", "relay_tags", "empty_case", "torn_route", "return_tally")
 STORY_STEPS = MAIN_STEPS + EXTRA_CLUES
 MIN_ROUTE_STOPS, MAX_ROUTE_STOPS = 5, 8
@@ -44,6 +46,10 @@ def main_route(seed):
     return dict(zip(steps, [*stops, interior], strict=True))
 
 
+def demo_route():
+    return dict(zip(DEMO_STEPS, DEMO_ROOMS, strict=True))
+
+
 def valid_route(route):
     if not isinstance(route, dict):
         return False
@@ -51,6 +57,8 @@ def valid_route(route):
     places = tuple(route.values())
     if not set(steps) <= set(STORY_STEPS) or any(not isinstance(place, str) for place in places):
         return False
+    if steps == DEMO_STEPS:
+        return len(set(places)) == len(steps) and all(place in ROOM_EVENTS for place in places)
     if steps == MAIN_STEPS:
         # Keep a route already started on the four-stop release.
         return len(set(places)) == len(steps) and all(place in ROOM_EVENTS for place in places)

@@ -1,12 +1,55 @@
 """Shared drawing/collision geometry for referenced roads and lake shorelines."""
 from __future__ import annotations
-import pygame
+import math
+from . import graphics as pygame
 from .constants import TILE
+
+STADIUM_TRACK_COLOR = (157, 78, 60)
+STADIUM_LANE_COLOR = (193, 119, 98)
 
 
 def pixel_points(points):
     # Geometry uses grid coordinates, not actor tile centers.
     return [pygame.Vector2(x*TILE, y*TILE) for x,y in points]
+
+
+def stadium_outline(rect, offset=0, segments=48):
+    rect = pygame.Rect(rect)
+    radius = rect.width / 2 + offset
+    center_x = rect.centerx
+    points = [
+        (round(center_x + radius * math.cos(math.pi - math.pi * step / segments)),
+         round(rect.top - radius * math.sin(math.pi - math.pi * step / segments)))
+        for step in range(segments + 1)
+    ]
+    points.append((round(center_x + radius), rect.bottom))
+    points.extend(
+        (round(center_x + radius * math.cos(math.pi * step / segments)),
+         round(rect.bottom + radius * math.sin(math.pi * step / segments)))
+        for step in range(segments + 1)
+    )
+    return points
+
+
+def stadium_track_bounds(rect, scale=1, track_scale=1):
+    lane_width = max(1, round(TILE * scale * .42)) * track_scale
+    extent = lane_width * 5
+    rect = pygame.Rect(rect)
+    radius = rect.width / 2 + extent
+    return pygame.Rect(round(rect.left - extent), round(rect.top - radius),
+                       round(rect.width + extent * 2), round(rect.height + radius * 2))
+
+
+def draw_stadium_track(surface, rect, field_color, scale=1, *, track_scale=1):
+    lane_width = max(1, round(TILE * scale * .42)) * track_scale
+    lane_count = 5
+    line_width = max(1, round(scale))
+    pygame.draw.polygon(surface, STADIUM_TRACK_COLOR,
+                        stadium_outline(rect, lane_width * lane_count))
+    pygame.draw.polygon(surface, field_color, stadium_outline(rect))
+    for lane in range(lane_count):
+        pygame.draw.lines(surface, STADIUM_LANE_COLOR, True,
+                          stadium_outline(rect, lane_width * lane), line_width)
 
 
 def smooth_path(points, closed=False, alpha=0.5, spacing=4.0):

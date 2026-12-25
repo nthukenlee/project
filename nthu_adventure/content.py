@@ -6,10 +6,10 @@ from .constants import DATA_DIR, MAP_COLS, MAP_ROWS, TILE
 
 @dataclass(frozen=True)
 class RectSpec:
-    x: int
-    y: int
-    w: int
-    h: int
+    x: float
+    y: float
+    w: float
+    h: float
     def pixels(self):
         return self.x*TILE, self.y*TILE, self.w*TILE, self.h*TILE
 
@@ -26,6 +26,7 @@ LAKE_POINTS = LAKE_FEATURES + [
     {"id":v["id"],"label":v["label"],"tile":v["center"]} for v in ISLANDS
 ] + [{"id":"west_entry","label":"lake.west_entry","tile":_layout["points"]["lake_entrance"]}]
 SPORTS_FIELDS = [RectSpec(*v) for v in _layout["sports_fields"]]
+SPORTS_FIELD_TRACK_SCALE = .8
 BUILDINGS = [{**v, "rect": RectSpec(*v["rect"])} for v in _layout["buildings"]]
 CONSTRUCTION_SITES = {building["id"]: building for building in BUILDINGS if building.get("under_construction")}
 OUTDOOR_STAGE = RectSpec(*_layout["outdoor_stage"]["rect"])
