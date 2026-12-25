@@ -65,7 +65,13 @@ void main(){
         float r=length(q);
         result.a*=sin(3.14159*t)*(.92*(1.-smoothstep(.0,.04,r))+.43*exp(-r*16.));
     }
-    if(ink>=5){
+    if(ink==8){
+        // Foreshortened splash, feathered by the pixel footprint.
+        vec2 p=uv*2.-1.;
+        float r=length(p);
+        float aa=max(.08,fwidth(r)*.55);
+        result.a*=(1.-smoothstep(.025,.025+aa,abs(r-.71)))*(.59+.41*abs(p.y));
+    }else if(ink>=5){
         vec2 p=uv*2.-1.;
         float t=clamp(cycle,0.,1.);
         vec3 dark=vec3(.10,.042,.038), light=vec3(1.,.96,.78);

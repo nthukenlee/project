@@ -76,14 +76,24 @@ class Characters:
         attacking = bool(pose) and age < pose["duration"]
         x, y = position
         height = 72 * scale
-        step = tick // (79 if running else 119)
+        step = int(run.stride_phase*2) if run and hasattr(run,"stride_phase") else tick // (79 if running else 119)
+        if run:
+            last=getattr(run,"lean_tick",tick-16)
+            run.lean_tick=tick
+            desired=getattr(run,"move_response",pygame.Vector2()) if moving and not attacking else pygame.Vector2()
+            run.lean=getattr(run,"lean",pygame.Vector2()).lerp(desired,min(1,max(0,tick-last)/60))
+            x+=run.lean.x*3.6
+            y+=run.lean.y*2.8
         contact_shadow(target, position, (45, 13), strength=171)
         if attacking:
             dx, dy = pose["d"]
             facing = ("right" if dx > 0 else "left") if abs(dx) > abs(dy) else ("down" if dy > 0 else "up")
             wind = pose["wind"]
             progress = (age - wind) / (pose["duration"] - wind)
-            reach = -4 if progress < 0 else 10 * (1 - progress)
+            weight=1.42 if pose.get("heavy") else .72 if pose.get("cast") else 1.
+            anticipation=min(1,max(0,age/max(.001,wind)))
+            reach=weight*(-5*anticipation if progress<0 else 11*(1-progress)**2)
+            if progress<0:y+=anticipation*weight*2
             x += dx * reach
             y += dy * reach
         vertical = facing in ("up", "down")
@@ -815,7 +825,7 @@ class PaperWorld:
 
     def collides(self,rect):
         if rect.left<10 or rect.top<10 or rect.right>WORLD_WIDTH-10 or rect.bottom>WORLD_HEIGHT-10: return True
-        if any(rect.colliderect(r) for r in self.collision_rects): return True
+        if rect.collidelist(self.collision_rects)>=0: return True
         if any(rect.collidelist(self.tree_cells.get(cell, ())) >= 0 for cell in self.tree_buckets(rect)): return True
         size=rect.size
         if size not in self.body_masks: self.body_masks[size]=pygame.Mask(size,fill=True)

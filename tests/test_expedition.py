@@ -75,7 +75,7 @@ class ExpeditionTests(unittest.TestCase):
         state.hunger = state.thirst = 45
         state.injury_until = state.elapsed + 35
         state.pack["food"] = state.pack["water"] = 2
-        state.add_gear("bat")
+        state.add_gear("knife")  # The bat belongs to the combat loadout.
         baseline = deepcopy(state)
         for area, events in ROOM_EVENTS.items():
             for event_id in events:

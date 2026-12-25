@@ -71,12 +71,14 @@ def weather_line(g,s,r):
     if s.area!='campus':
         live=any(a.effect=="power" and a.key in s.station_uses for a in g.stations[s.area].values())
         return t("室內供電中","Power on") if live else t("室內避雨  ·  不受天候影響","Sheltered · no outdoor effects")
-    w=WEATHER_EFFECTS[s.weather]
+    power=s.factor("effects")
+    if not power:return t("天氣只影響畫面與聲音","Weather · visuals and sound only")
+    w=s.climate
     def pc(n):return f"{round((n-1)*100):+d}%"
     if s.weather=="clear":return t("視距 ","Sight ")+pc(w.sighting_range)+t("   奔跑耗水 ","   Thirst ")+pc(w.sprint_thirst)
     if s.weather=="cloud":return t("衝刺消耗 ","Sprint cost ")+pc(w.sprint_cost)+t("   視距 ","   Sight ")+pc(w.sighting_range)
-    if s.weather=="fog":return t("敵方視距 ","Enemy sight ")+pc(w.infected_vision)+t("   暴擊率 +20%","   Crit +20%")
-    arc=t("   連鎖 +2","   Arc +2") if s.weather in ("rain","storm") and "arc" in r.skills else ""
+    if s.weather=="fog":return t("敵方視距 ","Enemy sight ")+pc(w.infected_vision)+t("   暴擊率 ","   Crit ")+f"+{round(20*power)}%"
+    arc=t("   連鎖 ","   Arc ")+f"+{round(2*power)}" if s.weather in ("rain","storm") and "arc" in r.skills else ""
     return t("腳步聲 ","Noise ")+pc(w.noise_range)+t("   移速 ","   Speed ")+pc(w.movement)+arc
 
 def vitals(c,boss=False):
@@ -107,9 +109,21 @@ def vitals(c,boss=False):
         ready = s.stamina >= r.dodge_cost
         hint = f"{r.dodge_wait:.1f} s" if r.dodge_wait>0 else (
             c.t(f"體力 -{r.dodge_cost}",f"-{r.dodge_cost} STA") if ready else c.t("體力不足","Exhausted"))
-        wash(g,(-16,172,273,45),(6,15,17,191))
+        kind,end=r.cues.get("dodge",("",0))
+        active=end>r.clock
+        rejected=active and kind in ("tired","busy","blocked","wait")
+        if active:
+            hint={"blocked":c.t("前方受阻","Blocked"),"busy":c.t("重擊中","Winding up"),
+                  "tired":c.t("體力不足","Exhausted"),"perfect":c.t("反擊強化","Counter ready"),
+                  "evade":c.t("閃避成功","Dodged"),"ready":c.t("就緒","Ready")}.get(kind,hint)
+        wash(g,(-16,172,273,45),(96,26,18,194) if rejected else (6,15,17,191))
+        if r.dodge_wait:
+            ratio=1-r.dodge_wait/(1.95 if "stiff" in s.traits else 1.65)
+            pg.draw.line(g.canvas,GOLD,(32,205),(32+172*max(0,ratio),205),2)
+        if r.cues.get("interrupt",("",0))[1]>r.clock:
+            g.words(c.t("打斷","Interrupted"),(225,184),14,GOLD,True)
         g.words(c.t("空白  閃避","Space  Dodge")+"   "+hint,(32,184),14,
-                GOLD if r.dodge_wait>0 else JADE if ready else RED,True)
+                RED if rejected else GOLD if r.dodge_wait>0 else JADE if ready else RED,True)
     return pg.Rect(12,10,362,201 if s.outbreak else 168)
 
 
@@ -183,8 +197,14 @@ def skills(c):
             g.interface.mono(g.canvas,f"{wait:.1f}",(x,y),22,PAPER,"center")
         else:
             wash(g,(x-40,y-45,82,82),(255,198,96,215),3)
+        kind,end=r.cues.get(k,("",0))
+        if end>r.clock:
+            life={"wait":.28,"cast":.23,"ready":.48}[kind]
+            p=min(1,(end-r.clock)/life)
+            tone={"wait":RED,"cast":GOLD,"ready":JADE}[kind]
+            pg.draw.circle(g.canvas,(*tone,round(245*p)),(x,y),round(34+8*(1-p)),3)
         keycap(g,x,y+35,"QEC"[i])
-    g.words(c.t("戰技經驗","Skill XP")+f"  {r.xp}/{r.xp_target}",(30,690),14,PAPER,True)
+    g.words(c.t("戰技經驗","Skill XP")+f"  {r.xp:g}/{r.xp_target}",(30,690),14,PAPER,True)
     for i in range(min(18,r.xp_target)):
         x=159+i*9
         pg.draw.line(g.canvas,GOLD if i<r.xp else (132,125,108),(x,704),(x+3,692),4)

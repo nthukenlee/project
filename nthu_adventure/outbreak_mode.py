@@ -162,7 +162,8 @@ class OutbreakMode:
             if key in (pygame.K_SPACE, pygame.K_LALT, pygame.K_RALT):
                 movement, _, _ = self.game.movement_input()
                 if run.dodge(movement or (Vector2(aim)-run.position)):
-                    self.game.sound("step_run")
+                    self.game.sound("evade")
+                else:self.game.sound("denied")
             elif key in (pygame.K_e, pygame.K_RETURN):
                 if run.interact():
                     self.game.sound("quest")
@@ -294,7 +295,7 @@ class OutbreakMode:
             self.game.sound("outbreak_hit")
         ui.audio(self.game, run)
         if run.hp < health:
-            self.game.sound("warning")
+            self.game.sound("wound")
         if status != run.status and run.status in ("upgrade", "route", "decision", "boss_choice"):
             self.game.sound("quest")
         self.reward()
@@ -391,7 +392,9 @@ class OutbreakMode:
                 self.draw_mob(play, enemy, tick)
         for effect in run.effects:
             self.draw_effect(play, effect)
-        if play is not canvas:canvas.blit(play, shake)
+        if play is not canvas:canvas.blit(play, Vector2(shake)*(0.,.4,1.)[self.game.profile.shake])
+        elif run.shake>getattr(self,"previous_shake",0):canvas.fx.kick(run.look,min(5,run.shake*.38))
+        self.previous_shake=run.shake
         weather = self.weather_state
         self.game.weather_fx(weather.weather, weather.night, tick, blackout=weather.blackout,
                              indoors=run.arena.style not in ("green", "gate", "stage"),

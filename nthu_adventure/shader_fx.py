@@ -35,6 +35,7 @@ void main(){
     float r=length(d);
     float wave=clamp(1.-age*1.8,0.,1.)*exp(-pow(abs(r-age*620.)/25.,2.));
     vec2 st=crop+(shake+d/max(r,1.)*wave*11.)*vec2(1,-1)/size;
+    st=clamp(st,vec2(.0015),vec2(.9985));
     vec3 c=texture(base,st).rgb;
     float l=dot(c,vec3(.213,.715,.072));
     c=mix(vec3(l),c,.84);
@@ -133,6 +134,9 @@ class ShaderFX:
         self.snow_tick=time.perf_counter()
         self.radiance=1.
         self.zoom=1.
+        self.shake_scale=1.
+        self.kick_at=-1.
+        self.kick_vector=(0,0)
         self.start=time.perf_counter()
         self.hit=self.wave=-10.
         self.origin=(0,0)
@@ -143,6 +147,11 @@ class ShaderFX:
         length=max(1,math.hypot(*direction))
         self.axis=tuple(x/length for x in direction)
         self.wave=time.perf_counter()
+
+    def kick(self,direction,pixels):
+        self.kick_at=time.perf_counter()
+        length=max(1.,math.hypot(*direction))
+        self.kick_vector=tuple(x*pixels/length for x in direction)
 
     def blood(self):
         self.hit=time.perf_counter()
@@ -155,15 +164,19 @@ class ShaderFX:
         if indoors:
             weather='clear'
         dark=.15 if powered else .88 if night else .54 if blackout else .2 if dusk else 0
+        visual=kwargs.get("visual",1.)
         rain={'storm':1.,'rain':.6}.get(weather,0.)
         tint=tuple(.39+.61*x/255 for x in ambient)
         age=now-self.wave
         amp=math.sin(age*109)*max(0,1-age*4)*5
+        age_kick=now-self.kick_at
+        kick=math.cos(age_kick*85)*max(0,1-age_kick/.132)**2
+        shift=tuple((a*amp+b*kick)*self.shake_scale for a,b in zip(self.axis,self.kick_vector))
         args=dict(zoom=self.zoom,radiance=self.radiance,size=source.size,focus=tuple(focus) if focus is not None else (640,360),
-                  origin=self.origin,shake=tuple(x*amp for x in self.axis),age=min(age,1.),
-                  trauma=max(0,1-(now-self.hit)*2.75),t=now-self.start,dark=dark,rain=rain,
+                  origin=self.origin,shake=shift,age=min(age,1.),
+                  trauma=max(0,1-(now-self.hit)*2.75),t=now-self.start,dark=dark,rain=rain*visual,
                   warmth=float(dusk and not night),
-                  mist=0 if indoors else .64 if weather=='fog' else .12+rain*.13,
+                  mist=0 if indoors else .64*visual if weather=='fog' else (.12+rain*.13)*visual,
                   tint=tuple(v*(1-dark*k) for v,k in zip(tint,(.41,.33,.18))))
         for name,value in args.items():
             self.program[name].value=value
@@ -179,6 +192,6 @@ class ShaderFX:
             self.snow_program["amount"].value=self.snow_amount
             self.ctx.enable(self.ctx.BLEND)
             self.ctx.blend_func=self.ctx.SRC_ALPHA,self.ctx.ONE_MINUS_SRC_ALPHA
-            self.flakes.render(vertices=6,instances=795)
+            self.flakes.render(vertices=6,instances=round(795*visual))
             self.ctx.disable(self.ctx.BLEND)
 

@@ -25,6 +25,12 @@ MODES={
     "nightmare":Rules(1.26,1.48,.65,1.42,1.22,114,.86,.74,True)
 }
 
+def rules_for(state):
+    if state.difficulty!="sandbox":
+        return MODES.get(state.difficulty,MODES["normal"])
+    f=state.factor
+    return Rules(f("damage"),f("density"),1,1,1,180,f("tell"),f("recovery"))
+
 class SkillUnlockManager:
     def __init__(self,store):
         self.store=store
@@ -55,10 +61,10 @@ class SkillUnlockManager:
             self.store.write("save_data",self.data)
         return awards[run_id]
 
-def initialize(state,mode,loadout=()):
+def initialize(state,mode,loadout=(),*,settings=None,slots=None,available=("counter","arc","frost")):
     state.run_id=uuid4().hex
     state.difficulty=mode
-    rule=MODES[mode]
+    rule=MODES.get(mode,MODES["normal"])
     rng=Random(f"stores/{state.seed}")
     food=("food","water","bandage")
     supplies=[c for c in state.caches if c.item in food]
@@ -70,12 +76,15 @@ def initialize(state,mode,loadout=()):
         for c in rng.sample(empty,min(len(empty),round(len(supplies)*(rule.supplies-1)))):
             c.item=rng.choice(food)
     state.combat_build.update(hp=100.,skills=dict.fromkeys(loadout,1),skill_order=list(loadout))
+    if mode=="sandbox":
+        from .sandbox import configure
+        configure(state,settings,slots,available)
 
 def wave(game,source,size):
     from .survival import Actor,body,visible
     state=game.run_state
     rng=Random(f"{state.seed}/{source}")
-    count=round(size*MODES[state.difficulty].density)
+    count=max(1,round(size*rules_for(state).density))
     first=Vector2(state.position)
     for i in range(count):
         key=f"wave_{source}_{i}"
@@ -89,9 +98,13 @@ def wave(game,source,size):
                                     cooldown=.9+i*.14,alerted=5,linger=5,last_seen=tuple(first))
             break
 
+    if state.sandbox:
+        from .sandbox import scale_actors
+        scale_actors(state)
+
 def update_pressure(game,dt):
     state=game.run_state
-    rules=MODES[state.difficulty]
+    rules=rules_for(state)
     if state.evac_until and state.elapsed>=state.evac_until:
         state.evac_until=0
         state.alarm=100
@@ -175,7 +188,7 @@ def restore(run,data):
 class Growth:
     def prepare(self,state):
         self.state=state
-        self.rules=MODES.get(state.difficulty,MODES["normal"])
+        self.rules=rules_for(state)
         self.mods={}
         self.offers_seen=0
         self.choice_index=-1
@@ -184,7 +197,12 @@ class Growth:
         self.rush=0.
         self.shock=None
         self.trauma=False
+        self.impact=None
+        self.cues={}
+        self.incoming=None
         self.pool=list(dict.fromkeys([*SKILLS,*(k for k in state.unlocked if k in ALL)]))
+        if state.sandbox:
+            self.pool=list(state.unlocked)
         self.last_hp=100.
         self.last_stamina=state.stamina
 
@@ -195,40 +213,74 @@ class Growth:
     def dodge_cost(self):
         return 22 if "light" in self.state.traits else 28
 
+    def cue(self,key,kind,life=.35):
+        self.cues[key]=(kind,self.clock+life)
+
     def dodge(self, direction):
-        if self.state.stamina < self.dodge_cost or self.heavy_windup or self.swing.get("heavy"):
+        reason = ("wait" if self.dodge_wait>0 else "tired" if self.state.stamina < self.dodge_cost
+                  else "busy" if self.heavy_windup or self.swing.get("heavy") else "")
+        if reason or not super().dodge(direction):
+            self.cue("dodge",reason or "blocked",.53)
+            self.sfx.append("denied")
             return False
-        if not super().dodge(direction):
-            return False
+        self.swing={}
+        self.pose={}
+        self.queued=None
+        self.cue("dodge","perfect" if self.bonus_counter==2.3 else "evade",.55)
+        self.sfx.append("evade")
+        if self.bonus_counter==2.3:self.sfx.append("ready")
         self.state.stamina -= self.dodge_cost
         if "stiff" in self.state.traits:
             self.dodge_wait += .30
         return True
 
-    def hurt_player(self,damage,bite=0):
+    def hurt_player(self,damage,bite=0,*,source=None,boss=False):
         if self.state.creator:
             return
         old=self.hp
         if "frail" in self.state.traits:
             damage *= 1.10
-        super().hurt_player(damage*self.rules.damage,0 if self.state.patient_zero else bite*self.rules.damage)
-        if self.hp<old: self.trauma=True
+        s=self.state
+        rate=s.factor("boss_damage") if boss and s.sandbox else self.rules.damage
+        infection=0 if s.patient_zero or not s.sandbox.get("infection",True) else bite*(1 if s.sandbox else rate)
+        if not damage*rate and not infection:return
+        before=self.infection
+        super().hurt_player(damage*rate,infection)
+        if self.hp<old or self.infection>before:
+            self.trauma=True
+            self.sfx.append("wound")
+            if source is not None:
+                self.incoming=(Vector2(source)-self.position,self.clock+.48)
 
     def hurt_enemy(self,enemy,damage,force,color):
         alive=enemy.hp>0
         if "fighter" in self.state.traits:
             damage *= 1.12
-        if self.state.weather=="fog" and self.state.area=="campus" and self.rng.random()<.2:
+        if self.state.weather=="fog" and self.state.area=="campus" and self.rng.random()<.2*self.state.factor("effects"):
             damage*=1.55
         if enemy.boss=="porter" and enemy.phase==1: damage*=.82
         super().hurt_enemy(enemy,damage,force,color)
         if alive and damage>0:
-            self.freeze=max(self.freeze,.024)
-            if not self.active_skill and "outbreak_hit" not in self.sfx:self.sfx.append("outbreak_hit")
+            heavy=getattr(self,"power_swing",False)
+            final=enemy.hp<=0
+            # One impulse per contact, with a short lockout for persistent area skills.
+            if not self.active_skill or self.clock>=getattr(self,"next_pulse",0):
+                self.next_pulse=self.clock+.125
+                self.freeze=max(self.freeze,.054 if heavy else .038 if final else .014 if self.active_skill else .025)
+                self.impact=(Vector2(force) if force else self.look.copy(),4.6 if heavy else 3.2 if final else 1.7)
+            if not self.active_skill:
+                self.sfx.append("impact_heavy" if heavy else "outbreak_hit")
+            if final and not enemy.boss:self.sfx.append("down")
+            elif enemy.windup and not enemy.boss and (heavy or self.active_skill):
+                enemy.windup=0
+                enemy.cooldown=max(enemy.cooldown,.42)
+                self.cue("interrupt","break",.55)
+                self.sfx.append("break_guard")
         if alive and enemy.hp<=0:
             xp=next((d for d in reversed(self.drops) if d.kind=="xp"),None)
             if xp:
-                self.xp+=xp.value
+                self.xp=round(self.xp+xp.value*self.state.factor("xp"),2)
+                if self.xp.is_integer():self.xp=int(self.xp)
                 self.drops.remove(xp)
             if enemy.boss: self.shock=(enemy.position.copy(),self.look.copy())
 
@@ -247,7 +299,8 @@ class Growth:
         new=sorted(set(self.pool)-set(owned)) if len(owned)<3 else []
         if not owned:
             # The first choice must work on an ordinary infected in open space.
-            new=[k for k in new if k not in ("wall","latch","return","relay")]
+            basic=[k for k in new if k not in ("wall","latch","return","relay")]
+            if len(basic)>=3:new=basic
         rank=[k for k in owned if self.skills[k]<3]
         self.choice_index=-1
         self.choices=[]

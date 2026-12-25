@@ -103,6 +103,7 @@ class Desktop:
             self.canvas.next_probe = 0
 
     def on_deactivate(self):
+        if hasattr(self.game,"sandbox"):self.game.sandbox.drag=""
         self.keys.clear()
         self.buttons[:]=[False]*3
 
@@ -127,6 +128,7 @@ class Desktop:
 
     def on_mouse_motion(self,x,y,*rest):
         self.cursor=(x,self.window.height-y)
+        if self.game.scene=="sandbox":self.game.sandbox.slide(self.game.mouse()[0])
 
     on_mouse_drag=on_mouse_motion
 
@@ -144,6 +146,7 @@ class Desktop:
             self.game.click(self.game.mouse(),i+1)
 
     def on_mouse_release(self,x,y,button,modifiers):
+        if button==1:self.game.sandbox.drag=""
         if button in (1,4): self.buttons[0 if button==1 else 2]=False
 
     def on_mouse_scroll(self,x,y,dx,dy):

@@ -113,6 +113,7 @@ class Shot:
     wait: float = 0.
     hit: set = field(default_factory=set)
     skill: str = ""
+    boss_source: bool = False
 
 
 @dataclass
@@ -523,6 +524,7 @@ class OutbreakRun:
         power = (1 + self.stat("hands")) * (1 + .15 * (self.weapon_level.get(self.weapon, 1) - 1)
                                               + .06 * self.tree.get("weapon", 0))
         weapon = self.weapon
+        self.sfx.append("blade" if weapon=="knife" else "swing_heavy" if heavy else "swing")
         self.attack_wait = (.52 if heavy else .26) if weapon != "knife" else (.44 if heavy else .175)
         damage = (54 if heavy else 28) * power
         color = WEAPONS[weapon][-1]
@@ -582,7 +584,7 @@ class OutbreakRun:
             self.hurt_enemy(enemy, damage, heading * impulse, color)
             hits += 1
         if hits:
-            self.freeze = min(.043, .018 + hits*.0023)
+            self.freeze = max(self.freeze,min(.043, .018 + hits*.0023))
             self.shake = max(self.shake, min(13., 2.4 + hits*.8 + abs(impulse)*.02))
         return hits
 
@@ -668,7 +670,13 @@ class OutbreakRun:
         elif name == "pulse":
             self.strike(origin, direction, 110+rank*24, 38*power, 121, color)
             for enemy in self.enemies:
-                if close(origin, enemy.position, 130+rank*17):
+                if (close(origin, enemy.position, 130+rank*17)
+                        and (not hasattr(self,"line_clear") or self.line_clear(origin,enemy.position))):
+                    if enemy.boss and (enemy.windup or enemy.dash) and hasattr(self,"cue"):
+                        enemy.rest=.55+rank*.12
+                        enemy.second_dash=False
+                        self.cue("interrupt","break",.75)
+                        self.sfx.append("break_guard")
                     enemy.windup = enemy.dash = 0.
                     enemy.stunned = .55+rank*.22
             if rank == 3:
@@ -846,7 +854,7 @@ class OutbreakRun:
         key = self.rng.choice(missing or SLOTS)
         self.drops.append(Drop("gear", Vector2(position) + (0, 10), quality, key))
 
-    def hurt_player(self, damage, bite=0):
+    def hurt_player(self, damage, bite=0, *, source=None, boss=False):
         if getattr(self,"creator",False) or self.safe > 0 or self.status != "battle":
             return
         if self.gold_vest and self.gear.get("body") == 3 and bite:
@@ -1011,7 +1019,7 @@ class OutbreakRun:
                     length = min(41, max(0., enemy.position.distance_to(enemy.target)-12))
                     enemy.position = self.advance(enemy.position, heading, length)
                 if close(enemy.position, self.position, 28):
-                    self.hurt_player(enemy.damage, 13 if enemy.kind == "brute" else 10)
+                    self.hurt_player(enemy.damage, 13 if enemy.kind == "brute" else 10,source=enemy.position)
                 elif ally and close(enemy.position, ally.point, 30) and ally.hit <= 0:
                     ally.hp -= enemy.damage
                     ally.hit = .45
@@ -1068,6 +1076,7 @@ class OutbreakRun:
             self.effect("ring", enemy.position, self.roster[enemy.boss][-2], .86, 211)
             self.shake = 15.
             needed = 8 if enemy.boss in ("zhe", "mimic") else 5
+            if hasattr(self,"rules"):needed=max(1,round(needed*self.rules.density))
             self.pending.extend(("hunter" if i % 3 == 0 else "wanderer", False) for i in range(needed))
             if enemy.boss == "coach" and self.props:
                 self.props.pop(0)
@@ -1082,7 +1091,7 @@ class OutbreakRun:
             enemy.position += enemy.dash_direction * distance
             if (not enemy.dash_hit and close(enemy.position, self.position, 41)
                     and (not hasattr(self, "line_clear") or self.line_clear(enemy.position, self.position))):
-                self.hurt_player(21, 17)
+                self.hurt_player(21, 17,source=enemy.position,boss=True)
                 enemy.dash_hit = True
             enemy.dash = max(0., enemy.dash-dt) if distance == requested else 0.
             if not enemy.dash:
@@ -1092,8 +1101,9 @@ class OutbreakRun:
                     enemy.attack = "dash"
                     enemy.tell_duration = enemy.windup = .44*(self.rules.tell if hasattr(self,"rules") else 1)
                 else:
-                    enemy.rest = .65
-                    enemy.cooldown = .64
+                    recovery = self.rules.recovery if hasattr(self,"rules") else 1
+                    enemy.rest = .65*recovery
+                    enemy.cooldown = .64*recovery
             return
         if enemy.windup > 0:
             enemy.windup = max(0., enemy.windup-dt)
@@ -1141,10 +1151,11 @@ class OutbreakRun:
                 self.effect("line", start, color, .45, 131, heading)
         elif name in ("call", "breach"):
             count = 7 if enemy.phase == 2 else 5
+            if hasattr(self,"rules"):count=max(1,round(count*self.rules.density))
             self.pending.extend(("mimic" if name == "call" and i%3 == 0 else "hunter", False) for i in range(count))
             self.effect("ring", enemy.target, color, .82, 119)
             if close(enemy.target, self.position, 69):
-                self.hurt_player(14, 10)
+                self.hurt_player(14, 10,source=enemy.target,boss=True)
         else:
             count = 9 if enemy.phase == 2 else 6
             for index in range(count):
@@ -1153,7 +1164,7 @@ class OutbreakRun:
                                        3.1, "hostile", False))
             self.effect("ring", enemy.position, color, .60, 123)
             if close(enemy.position, self.position, 65):
-                self.hurt_player(17, 12)
+                self.hurt_player(17, 12,source=enemy.position,boss=True)
         enemy.rest = .53
         enemy.cooldown = .65
 
@@ -1196,7 +1207,7 @@ class OutbreakRun:
                 if shot.friendly:
                     self.hit_shot(shot)
                 elif close(shot.point, self.position, 34 if shot.style == "bed" else 18):
-                    self.hurt_player(shot.damage, 10)
+                    self.hurt_player(shot.damage, 10,source=shot.point-shot.velocity*.2,boss=shot.boss_source)
                     shot.lifetime = 0.
             if shot.lifetime <= 0:
                 self.shots.remove(shot)
@@ -1324,7 +1335,9 @@ class OutbreakRun:
         start = Vector2(self.position)
         if movement.length_squared() > 0:
             pace = 289. if sprint else 126. if crouch else 226.
-            if hasattr(self,"state"): pace *= self.state.movement_factor
+            if hasattr(self,"state"):
+                pace*=self.state.movement_factor
+                if self.state.area=="campus":pace*=self.state.climate.movement
             if getattr(self,"rush",0)>0: pace*=1.45
             if self.case_carried:
                 pace *= .75

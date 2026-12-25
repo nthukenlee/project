@@ -118,6 +118,27 @@ class AudioManager:
                     envelope = min(1., t*390) * (1-t/duration)**2
                     samples.extend([round((body*.68+crack*.32)*envelope*level)] * channels)
                 self.sounds[key] = pygame.mixer.Sound(buffer=samples)
+            # Short one-shots. A filtered noise transient, skin/wood resonance and air
+            # have different envelopes, so a missed swing has no impact thud.
+            for name, length, hz, tone, air, attack, decay in (
+                ("swing",.125,206,750,5000,.040,21),("swing_heavy",.185,151,1270,7400,.048,16),
+                ("blade",.100,912,710,4100,.014,37),("evade",.215,138,880,5600,.026,14),
+                ("impact_heavy",.216,102,8150,9700,.002,24),("down",.22,66,3700,2700,.009,20),
+                ("wound",.185,81,6300,7900,.005,21),("boss_strike",.30,76,6500,10000,.003,15),
+                ("break_guard",.15,687,2360,8700,.002,31),("ready",.115,1287,1450,570,.005,30),
+                ("denied",.082,172,2000,3100,.002,48),("splash",.118,311,530,4300,.013,26),
+                ("tile",.102,288,1730,1950,.003,48),("scuff",.124,91,610,2460,.014,27),
+            ):
+                samples=array("h")
+                noise=0.
+                for i in range(round(frequency*length)):
+                    t=i/frequency
+                    noise+= (.17 if attack>.02 else .57)*(rng.uniform(-1,1)-noise)
+                    body=math.sin(math.tau*hz*t*(1-.30*t/length))
+                    env=min(t/attack,1.)*math.exp(-decay*max(0,t-attack))*(1-t/length)
+                    value=env*(body*tone+noise*air)
+                    samples.extend([round(value)]*channels)
+                self.sounds[name]=pygame.mixer.Sound(buffer=samples)
             # Four audible tells: radio flutter, trolley rattle, a double step, a leaking canister.
             for name,pitch,length,rate in (("mimic",658,.51,12),("porter",126,.57,9),("zhe",81,.34,6),("spore",317,.65,3)):
                 samples=array("h")
@@ -157,7 +178,7 @@ class AudioManager:
     def play(self, key):
         if key not in self.sounds or not pygame.mixer.get_init():
             return
-        if key.startswith("impact_"):
+        if key.startswith("impact_") or key in ("ready","denied","down","outbreak_hit","wound","break_guard"):
             now = pygame.time.get_ticks()
             if now-self.last_impact.get(key, -100) < 74:
                 return

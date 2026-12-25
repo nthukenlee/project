@@ -1465,8 +1465,68 @@ class LastReportTest(unittest.TestCase):
         g.key(pygame.K_j)
         self.assertTrue({"map", "journal"} <= g.tutorial_checks)
         g.key(pygame.K_RETURN)
+        self.assertEqual(g.manual.page,"strike")
+        g.key(pygame.K_ESCAPE)
         self.assertEqual(g.scene, "pause")
         self.assertEqual((run.elapsed, run.position, run.pack), before)
+
+    def test_training_combat_is_isolated(self):
+        g=self.game
+        g.scene="pause"
+        original=asdict(g.run_state)
+        learned=set(g.unlocks.available)
+        g.action("tutorial")
+        def advance(frames):
+            for _ in range(frames):g.update(1/60)
+        def click(action):
+            g.draw((0,0))
+            box=next(rect for rect,key,on in g.buttons if on and key==action)
+            g.click(box.center,1)
+        click("lesson/3")
+        g.click((805,370),1)
+        self.assertNotIn("light",g.tutorial_checks)
+        advance(25)
+        g.click((805,370),3)
+        advance(25)
+        self.assertTrue(g.manual.complete("strike"))
+        g.key(pygame.K_RETURN)
+        r=g.manual.battle
+        g.key(pygame.K_z)
+        self.assertEqual((r.hp,r.infection),(85,10))
+        advance(44)
+        with patch.object(g,"mouse",return_value=(858,371)):
+            g.key(pygame.K_x)
+        self.assertGreater(r.enemies[0].marked,0)
+        g.click((805,370),1)
+        advance(10)
+        self.assertTrue(g.manual.complete("tools"))
+        g.key(pygame.K_RETURN)
+        g.key(pygame.K_RETURN)
+        self.assertEqual(g.manual.page,"draft")
+        click("lesson/pick/2")
+        self.assertFalse(g.manual.chosen)
+        click("lesson/confirm")
+        self.assertEqual(g.manual.chosen,"fire")
+        g.key(pygame.K_RETURN)
+        self.assertEqual(g.manual.battle.skill_order,["fire","arc","frost"])
+        for key in (pygame.K_q,pygame.K_e,pygame.K_c):
+            g.key(key)
+            g.draw((0,0))
+            advance(40)
+        self.assertTrue(g.manual.complete("skills"))
+        g.key(pygame.K_r)
+        self.assertFalse(g.manual.complete("skills"))
+        self.assertFalse(g.manual.battle.skill_wait)
+        g.key(pygame.K_RETURN)
+        advance(48)
+        g.draw((0,0))
+        g.key(pygame.K_SPACE)
+        advance(95)
+        self.assertTrue(g.manual.complete("dodge"))
+        g.key(pygame.K_RETURN)
+        self.assertEqual(g.scene,"pause")
+        self.assertEqual(asdict(g.run_state),original)
+        self.assertEqual(set(g.unlocks.available),learned)
 
     def test_task_list_identifies_progress_and_timed_events(self):
         g = self.game

@@ -102,7 +102,11 @@ class WeatherArt:
 def draw_rain_impacts(target, camera, water, tick, strength):
     """Ground contact belongs behind buildings, trees and characters."""
     cell = 53
-    lifetime = 920 if strength == 2 else 1700
+    gpu=hasattr(target,"fx")
+    if gpu:
+        target.flush()
+        target.program["ink"].value=8
+    lifetime=round(1700/max(.1,strength**.88))
     for row in range(camera.top // cell, camera.bottom // cell + 1):
         for col in range(camera.left // cell, camera.right // cell + 1):
             seed = col * 173 + row * 323 + col * row * 19
@@ -117,5 +121,11 @@ def draw_rain_impacts(target, camera, water, tick, strength):
             wet = water.get_at((x, y))
             radius = 2 + age // (27 if wet else 42)
             alpha=(1-age/240)*(.68 if wet else .52)
-            glint = (183,216,222,round(255*alpha)) if hasattr(target,"fx") else target.get_at(point).lerp((183,216,222),alpha)
-            pygame.draw.ellipse(target, glint, (point[0] - radius, point[1] - 2, radius * 2 + 1, 4), 1)
+            if gpu:
+                target.quad(target.white,point[0]-radius,point[1]-3,radius*2+1,6,c=(183,216,222,round(255*alpha)))
+            else:
+                glint=target.get_at(point).lerp((183,216,222),alpha)
+                pygame.draw.ellipse(target,glint,(point[0]-radius,point[1]-2,radius*2+1,4),1)
+    if gpu:
+        target.flush()
+        target.program["ink"].value=0

@@ -96,8 +96,10 @@ class Profile:
     appearance: dict = field(default_factory=lambda: APPEARANCE.copy())
     tutorial_seen: bool = False
     creator: bool = False
+    shake: int = 2
 
     def __post_init__(self):
+        if self.shake not in (0,1,2):self.shake=2
         self.appearance = {
             key: max(0, min(STYLE_LIMITS[key] - 1, value))
             for key, default in APPEARANCE.items()
@@ -151,6 +153,8 @@ class Actor:
     walk_to: tuple = ()
     walk_leg: int = 0
     walk_retry: float = 0
+
+    scaled: bool = False
 
     def __post_init__(self):
         if self.infected and not self.max_hp:
@@ -243,6 +247,24 @@ class Run:
     death: str | None = None
     cleared_fights: list[str] = field(default_factory=list)
     difficulty: str = "normal"
+    sandbox: dict = field(default_factory=dict)
+
+    def factor(self, key):
+        return self.sandbox.get(key,100)/100
+
+    @property
+    def climate(self):
+        weather = WEATHER_EFFECTS[self.weather]
+        power = self.factor("effects")
+        if power == 1:return weather
+        if not power:return INDOOR_WEATHER
+        return WeatherEffects(**{k:1+(v-1)*power for k,v in asdict(weather).items()})
+
+    @property
+    def dusk(self):
+        light=self.sandbox.get("light","auto")
+        return light=="dusk" or (light=="auto" and self.minute>=17*60+30)
+
     creator: bool = False
     traits: list = field(default_factory=list)
 
@@ -291,10 +313,15 @@ class Run:
             return
         food = .155 * (1.25 if "hungry" in self.traits else 1.)
         water = .225 * (1.2 if "thirsty" in self.traits else 1.)
-        self.hunger = max(0, self.hunger - seconds * food)
-        self.thirst = max(0, self.thirst - seconds * water * thirst_factor)
+        self.hunger = max(0, self.hunger - seconds * food * self.factor("hunger"))
+        self.thirst = max(0, self.thirst - seconds * water * thirst_factor * self.factor("thirst"))
 
     def __post_init__(self):
+        if self.difficulty == "sandbox":
+            from .sandbox import validated
+            self.sandbox = validated(self.sandbox)
+        else:
+            self.sandbox = {}
         if isinstance(self.route, dict):
             finale = self.route.get("sealed")
             if isinstance(finale, str) and finale in CONSTRUCTION_SITES and not self.ending:
@@ -366,14 +393,20 @@ class Run:
 
     @property
     def weather(self):
+        if self.sandbox.get("sky")=="fixed":return self.sandbox["fixed"]
+        if self.sandbox.get("sky")=="cycle":return self.weather_kind
         if self.elapsed < self.storm_until:
             return "storm"
         return "cloud" if self.night and self.weather_kind == "clear" else self.weather_kind
 
     def weather_duration(self):
-        return Random(f"weather-length/{self.seed}/{self.weather_cycle}").randint(6, 10) * MINUTE_SECONDS
+        return Random(f"weather-length/{self.seed}/{self.weather_cycle}").randint(6, 10) * MINUTE_SECONDS / self.factor("rate")
 
     def next_weather(self):
+        if self.sandbox.get("sky")=="fixed":return self.sandbox["fixed"]
+        if self.sandbox.get("sky")=="cycle":
+            choices=self.sandbox["cycle"]
+            return choices[(choices.index(self.weather_kind)+1)%len(choices)] if self.weather_kind in choices else choices[0]
         current = "cloud" if self.night and self.weather_kind == "clear" else self.weather_kind
         candidates = [kind for kind in WEATHER_EFFECTS
                       if kind != current and (not self.night or kind != "clear")]
@@ -388,6 +421,8 @@ class Run:
 
     @property
     def night(self):
+        light=self.sandbox.get("light","auto")
+        if light!="auto":return light=="night"
         return "playback" in self.observations or self.blackout
 
     @property
@@ -404,7 +439,7 @@ class Run:
         return self.route[self.goal]
 
     def expose_player(self, cause):
-        if self.creator:
+        if self.creator or not self.sandbox.get("infection",True):
             return ""
         if self.patient_zero:
             if not self.immunity_seen:
@@ -1418,7 +1453,7 @@ def advance_projectiles(run, dt, collides, battle=None):
                 if run.creator:
                     break
                 if battle:
-                    battle.hurt_player(14,6 if projectile.contaminated else 0)
+                    battle.hurt_player(14,6 if projectile.contaminated else 0,source=point-velocity*.2)
                     notices.append("throw_hit")
                     break
                 if projectile.injury_roll < .35:
@@ -1453,7 +1488,7 @@ def simulate(run, dt, direction, sprinting, collides, *, crouching=False, battle
         return []
     run.release_infected()
     outdoors = run.area == "campus"
-    weather = WEATHER_EFFECTS[run.weather] if outdoors else INDOOR_WEATHER
+    weather = run.climate if outdoors else INDOOR_WEATHER
     if run.stamina < 8:
         run.exhausted = True
     elif run.stamina >= 27:
@@ -1561,15 +1596,19 @@ def simulate(run, dt, direction, sprinting, collides, *, crouching=False, battle
             radius = 28
         stroll(run, key, person, dt, collides, radius)
 
+    actors={"player":run.position}
+    actors.update({key:a.position for key,a in active
+                   if a.status in ("joined","waiting","bitten","holding") and not a.infected})
+    speed_factor=run.factor("speed")
+    hearing=run.factor("hearing")*weather.noise_range
+    vision=run.factor("vision")
     for enemy_id, enemy in active:
         if not enemy.infected:
             continue
         if distance(enemy.position, run.position) > 680:
             continue
-        actors = {"player": run.position}
-        actors.update({key: actor.position for key, actor in active
-                       if actor.status in ("joined", "waiting", "bitten", "holding") and not actor.infected})
         speed, sight, windup, _ = KINDS.get(enemy.kind, KINDS["hunter"])
+        speed*=speed_factor
         if battle:
             sight*=battle.rules.hearing
             if enemy.slow: speed*=.46
@@ -1580,7 +1619,7 @@ def simulate(run, dt, direction, sprinting, collides, *, crouching=False, battle
         gap_to_player = distance(enemy.position, run.position)
         if enemy.concealed:
             enemy.moving = False
-            if gap_to_player <= 99 and visible(enemy.position, run.position, collides):
+            if gap_to_player <= 99 * vision and visible(enemy.position, run.position, collides):
                 enemy.concealed = False
                 enemy.reveal = .72
                 notices.append("hidden_reveal")
@@ -1605,7 +1644,7 @@ def simulate(run, dt, direction, sprinting, collides, *, crouching=False, battle
                             enemy.cooldown = 1.1
                             continue
                         if battle:
-                            battle.hurt_player(23 if enemy.elite else 16,9)
+                            battle.hurt_player(23 if enemy.elite else 16,9,source=enemy.position)
                             if run.patient_zero and not run.immunity_seen:
                                 run.immunity_seen=True
                                 notices.append("immunity_seen")
@@ -1629,8 +1668,8 @@ def simulate(run, dt, direction, sprinting, collides, *, crouching=False, battle
             continue
         bait = [key for key, actor in active if key in actors and actor.bait_until > run.elapsed
                 and distance(enemy.position, actor.position) <= 155 and visible(enemy.position, actor.position, collides)]
-        radius = sight * weather.infected_vision + (120 if enemy.alerted else 0)
-        player_radius = max(radius, (sight + footstep) * weather.noise_range) if footstep else radius
+        radius = sight * vision * weather.infected_vision + (120 if enemy.alerted else 0)
+        player_radius = max(radius, (sight + footstep) * hearing) if footstep else radius
         target_id = ""
         candidates = ((distance(enemy.position, actors[key]), key) for key in (bait or actors))
         for gap, key in sorted(candidates, key=lambda candidate: candidate[0]):
@@ -1642,7 +1681,7 @@ def simulate(run, dt, direction, sprinting, collides, *, crouching=False, battle
             enemy.target = target_id
             enemy.last_seen = target
             enemy.linger = 3.8 if enemy.kind == "stalker" else 2.8
-        elif footstep and gap_to_player < footstep * 1.35 * weather.noise_range:
+        elif footstep and gap_to_player < footstep * 1.35 * hearing:
             enemy.target = "player"
             enemy.last_seen = run.position
             enemy.linger = 2.8
@@ -1680,9 +1719,9 @@ def simulate(run, dt, direction, sprinting, collides, *, crouching=False, battle
                     follow(enemy, enemy.last_seen, speed * .65 * ENEMY_SPEED, dt, collides)
                 continue
             if enemy.guard_door:
-                follow(enemy, enemy.home, 35, dt, collides)
+                follow(enemy, enemy.home, 35*speed_factor, dt, collides)
                 continue
             phase = run.elapsed * .46 + enemy.home[0] * .063
             patrol = Vector2(enemy.home) + Vector2(math.cos(phase), math.sin(phase)) * 39
-            follow(enemy, patrol, 29 * ENEMY_SPEED, dt, collides)
+            follow(enemy, patrol, 29 * speed_factor * ENEMY_SPEED, dt, collides)
     return notices

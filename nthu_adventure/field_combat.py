@@ -52,8 +52,13 @@ class FieldBattle(CampusBattle):
             self.heavy_windup=0
             self.swing={}
             self.pose={}
+            self.queued=None
+            self.incoming=None
             self.doors=[Vector2(p) for p in (g.slots.doors.values() if s.area=="campus" else
                 [g.rooms[s.area].entry,*[r.approach for r in g.rooms[s.area].sections.values()]])]
+        if s.sandbox:
+            from .sandbox import scale_actors
+            scale_actors(s)
         proxies={}
         for key,a in nearby_targets(s,s.area):
             if not a.infected or self.position.distance_squared_to(a.position)>700**2:continue
@@ -113,11 +118,11 @@ class FieldCombat(StoryCombat):
         self.page=""
         self.tab="skill"
         self.selection=""
-        if not s.event_progress.get("pool_locked"):
+        if not s.sandbox and not s.event_progress.get("pool_locked"):
             s.unlocked=list(dict.fromkeys([*s.unlocked,*g.unlocks.data["unlocked"]]))
             s.event_progress["pool_locked"]=True
-        g.unlocks.remember(s.combat_build.get("skills",{}))
-        if s.boss_save:g.unlocks.remember(s.boss_save["build"].get("skills",{}))
+        g.remember_skills(s,s.combat_build.get("skills",{}))
+        if s.boss_save:g.remember_skills(s,s.boss_save["build"].get("skills",{}))
         self.run=r=FieldBattle(s,"field",g.outbreak.progress,g.collides,Vector2(s.position))
         data=s.field_save
         r.regions=data.get("regions",{})
@@ -188,14 +193,14 @@ class FieldCombat(StoryCombat):
         s.facing = self.game.attack_facing(s.facing)
         return self.run.directed_action(s.facing, self.game.attack_vector(s.facing), **action)
 
-    def attack(self,mouse,button):
+    def attack(self,mouse,button,tap=True):
         r=self.run
         if self.page or r.status!="battle" or r.state.riding:return
         if r.state.cure_carrier=="player":
             self.game.notify("event.drop_cure_first")
             return
-        r.sync(self.game)
-        if self.directed(heavy=button==3):
+        if tap:r.sync(self.game)
+        if self.directed(heavy=button==3,tap=tap):
             r.state.alarm+=1.7
             r.commit()
 
@@ -212,7 +217,7 @@ class FieldCombat(StoryCombat):
             r.sync(self.game)
             r.safe=max(r.safe,1.5)
             self.message("按 Q 試用「"+self.name(ui.ALL[r.skill_order[0]])+"」　WASD 控制方向","Face with WASD, then press Q to try your new skill.")
-        self.game.unlocks.remember(self.run.skills)
+        self.game.remember_skills(self.run.state,self.run.skills)
         self.game.store.save(self.run.state)
 
     def key(self,key):
@@ -247,7 +252,7 @@ class FieldCombat(StoryCombat):
             if self.directed(skill=nums.index(key)):
                 ui.audio(g,r)
                 s.alarm+=3
-            else:self.message("技能冷卻中","Skill on cooldown")
+            # The cooling slot flashes without covering the mission text.
         elif key==pg.K_SPACE:
             d=g.movement_input()[0]
             floor=g.first_floors.get(s.area)
@@ -271,7 +276,7 @@ class FieldCombat(StoryCombat):
         if g.desktop and any(g.desktop.buttons):
             mouse=g.mouse()
             if g.canvas.get_rect().collidepoint(mouse) and not any(rect.collidepoint(mouse) for rect in g.attack_blockers) and not any(rect.collidepoint(mouse) for rect,_,_ in g.buttons):
-                self.attack(mouse,3 if g.desktop.buttons[2] else 1)
+                self.attack(mouse,3 if g.desktop.buttons[2] else 1,tap=False)
         update_pressure(g,dt)
         r.step(dt,(0,0),r.position+g.attack_vector(s.facing)*225)
         r.commit()

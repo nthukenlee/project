@@ -23,7 +23,9 @@ from .oblique import FIRST_FLOORS, FirstFloor, draw_entry_gate, draw_wall_window
 from .outbreak_mode import OutbreakMode
 from .story_combat import StoryCombat
 from .field_combat import FieldCombat
-from .campus_roguelike import SkillUnlockManager, MODES, initialize, checkpoint, wave
+from .campus_roguelike import SkillUnlockManager, MODES, initialize, checkpoint, wave, rules_for
+from .sandbox_ui import Editor
+from .tutorial import Manual, STEPS as TUTORIAL_STEPS, YARD as TUTORIAL_YARD
 from .story_bosses import BossDirector
 from . import field_notes, vfx_and_ui, ink_hud
 from .paperworld import PaperWorld
@@ -60,7 +62,6 @@ INTRO_WEATHER_AT = 7
 INTRO_LENGTH = 14
 INCIDENT_LENGTH = 9
 INCIDENT_FLIGHT_START = INCIDENT_LENGTH * .55
-TUTORIAL_STEPS = ("movement", "supplies", "navigation")
 PASSAGE_LABELS = {
     "room.chem_passage", "room.concourse", "room.eng2_crossing", "room.gen4_passage",
     "room.hallway", "room.workcorridor", "room.floor_museum_2", "room.floor_natural_science_1",
@@ -68,7 +69,6 @@ PASSAGE_LABELS = {
     "room.floor_old_incubator_2", "room.floor_mechanical_chemistry_2", "room.floor_materials_tech_2",
     "room.floor_materials_lab_2", "room.floor_faculty_housing_1", "room.floor_alloy_lab_2",
 }
-TUTORIAL_YARD = pygame.Rect(679, 232, 421, 228)
 QUICK_KEYS = (pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4, pygame.K_5, pygame.K_6, pygame.K_7)
 QUICKBAR_ITEMS = ("food", "water", "knife", "bandage", "bike", "key")
 QUICKBAR_LIMIT = 5
@@ -154,7 +154,6 @@ class Game:
         self.intro_time = 0
         self.end_time = 0
         self.moving = self.running = self.crouching = False
-        self.step_distance = 0.
         self.toast = ""
         self.toast_until = self.autosave_at = 0
         self.reset_attack()
@@ -171,6 +170,7 @@ class Game:
         self.map_zoom = True
         self.debug_grid = False
         self.announced_phase = 0
+        self.manual = None
         self.tutorial_return = "title"
         self.tutorial_page = 0
         self.tutorial_checks = set()
@@ -185,6 +185,7 @@ class Game:
         self.codex_index = 0
         self.unlocks=SkillUnlockManager(self.store)
         self.field=FieldCombat(self)
+        self.sandbox=Editor(self)
         self.mode="normal"
         self.reward=""
         self.store.sync=self.sync_progress
@@ -226,6 +227,7 @@ class Game:
             if not self.desktop: pygame.key.stop_text_input()
 
     def append_name(self, text):
+        if self.scene=="sandbox":return self.sandbox.append(text)
         printable = "".join(char for char in text if char.isprintable())
         self.profile.name = (self.profile.name + printable)[:NAME_LIMIT]
 
@@ -274,6 +276,9 @@ class Game:
         if self.profile.sound:
             self.audio.play(key)
 
+    def remember_skills(self,state,skills):
+        if not state.sandbox.get("trial"):self.unlocks.remember(skills)
+
     def sync_progress(self,s):
         if self.combat.run and s.pending_fight and self.combat.run.state is s:
             s.boss_save=checkpoint(self.combat.run)
@@ -306,7 +311,7 @@ class Game:
         self.scare_time = self.scare_ready = 0.
         self.upgrade_fade = None
         self.run_state = self.slots.new(seed, demo_mode=self.profile.demo_mode)
-        initialize(self.run_state,self.mode)
+        initialize(self.run_state,self.mode,settings=self.sandbox.cfg,slots=self.slots,available=self.unlocks.available)
         self.run_state.traits = self.pending_traits or []
         self.pending_traits = []
         self.apply_creator()
@@ -320,7 +325,6 @@ class Game:
         self.autosave_at = 0
         self.reset_attack()
         self.moving = self.running = self.crouching = False
-        self.step_distance = 0.
         self.toast_until = 0
         self.item_tip_until = 0
         self.incident_time = self.outbreak_cue_until = self.event_page = 0
@@ -342,7 +346,6 @@ class Game:
         if not self.run_state.run_id:self.run_state.run_id="legacy-"+str(self.run_state.seed)
         self.field.bind(self.run_state)
         self.item_tip_until = 0
-        self.step_distance = 0.
         self.reset_attack()
         self.pending_scare = self.scare_kind = None
         self.scare_time = self.scare_ready = 0.
@@ -400,6 +403,10 @@ class Game:
             self.append_name(event.text)
         elif event.type in (pygame.WINDOWSIZECHANGED, pygame.WINDOWFOCUSGAINED) and self.name_focused:
             self.position_name_input()
+        elif self.scene=="sandbox" and event.type==pygame.MOUSEBUTTONUP:
+            self.sandbox.drag=""
+        elif self.scene=="sandbox" and event.type==pygame.MOUSEMOTION:
+            self.sandbox.slide(mouse[0])
         elif event.type == pygame.MOUSEWHEEL and self.scene == "map":
             self.change_map_page(-event.y)
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button in (1, 3):
@@ -418,6 +425,7 @@ class Game:
                 if enabled and button == 1:
                     self.action(action)
                 return
+        if self.scene=="tutorial":return self.manual.click(mouse,button)
         if self.scene=="play" and self.field.run.status=="upgrade":
             return
         if self.scene == "combat":
@@ -472,9 +480,11 @@ class Game:
                 delta = {pygame.K_LEFT:-1,pygame.K_RIGHT:1,pygame.K_UP:-4,pygame.K_DOWN:4}.get(key,0)
                 self.codex_index=(self.codex_index+delta)%len(ink_hud.SKILLS)
             return
+        if scene=="sandbox":return self.sandbox.key(key)
         if scene=="setup":
             if key==pygame.K_ESCAPE:self.action("setup_back")
             elif key==pygame.K_RETURN:self.action("depart_run")
+            elif key==pygame.K_4:self.action("mode/sandbox")
             elif key in QUICK_KEYS[:3]:self.mode=tuple(MODES)[QUICK_KEYS.index(key)]
             return
         if scene=="play" and self.field.key(key):return
@@ -581,41 +591,48 @@ class Game:
         self.tutorial_facing = "down"
         self.tutorial_moving = self.tutorial_crouching = False
         self.tutorial_item = 0
+        self.manual=Manual(self)
         self.scene = "tutorial"
 
     def close_tutorial(self):
         if not self.profile.tutorial_seen:
             self.profile.tutorial_seen = True
             self.settings_save()
+        self.manual=None
+        self.buttons.clear()
         self.scene = self.tutorial_return
 
     def next_tutorial_page(self):
         if self.tutorial_page == len(TUTORIAL_STEPS) - 1:
             self.close_tutorial()
         else:
-            self.tutorial_page += 1
+            self.manual.enter(self.tutorial_page+1)
 
     def tutorial_key(self, key):
         if key == pygame.K_ESCAPE:
             self.close_tutorial()
         elif key in (pygame.K_RETURN, pygame.K_KP_ENTER):
-            self.next_tutorial_page()
+            if self.manual.page=="draft" and self.manual.battle.status=="upgrade":self.manual.confirm()
+            else:self.next_tutorial_page()
         elif TUTORIAL_STEPS[self.tutorial_page] == "supplies":
             if key == pygame.K_f:
-                self.tutorial_checks.add("search")
+                self.manual.check("search")
             elif key in (pygame.K_1, pygame.K_2):
                 self.tutorial_item = QUICK_KEYS.index(key)
             elif key == pygame.K_SPACE and self.tutorial_item == 1 and "search" in self.tutorial_checks:
-                self.tutorial_checks.add("use")
+                self.manual.check("use")
         elif TUTORIAL_STEPS[self.tutorial_page] == "navigation":
             if key == pygame.K_m:
-                self.tutorial_checks.add("map")
+                self.manual.map_view="map"
+                self.manual.check("map")
             elif key == pygame.K_j:
-                self.tutorial_checks.add("journal")
+                self.manual.map_view="journal"
+                self.manual.check("journal")
+        elif self.manual.battle:self.manual.key(key)
 
     def update_tutorial(self, dt):
         if TUTORIAL_STEPS[self.tutorial_page] != "movement":
-            return
+            return self.manual.update(dt)
         direction, sprinting, crouching = self.movement_input()
         self.tutorial_crouching = crouching
         self.tutorial_moving = bool(direction)
@@ -626,7 +643,7 @@ class Game:
         point = self.tutorial_position + direction.normalize() * dt * speed
         self.tutorial_position.update(
             max(TUTORIAL_YARD.left+22, min(point.x, TUTORIAL_YARD.right-22)),
-            max(TUTORIAL_YARD.top+52, min(point.y, TUTORIAL_YARD.bottom-14)),
+            max(TUTORIAL_YARD.top+77, min(point.y, TUTORIAL_YARD.bottom-14)),
         )
         self.tutorial_checks.add("move")
         if sprinting:
@@ -636,8 +653,11 @@ class Game:
 
     def action(self, action):
         self.sound("select")
-        if action.startswith("mode/"):
+        if action.startswith("sb/"):
+            self.sandbox.action(action[3:])
+        elif action.startswith("mode/"):
             self.mode=action.split("/")[1]
+            if self.mode=="sandbox":self.scene="sandbox"
         elif action=="setup_back":
             self.scene="profile"
             self.focus_name(True)
@@ -703,7 +723,13 @@ class Game:
         elif action == "tutorial_next":
             self.next_tutorial_page()
         elif action == "tutorial_previous":
-            self.tutorial_page = max(0, self.tutorial_page - 1)
+            self.manual.enter(max(0,self.tutorial_page-1))
+        elif action.startswith("lesson/") and self.scene=="tutorial":
+            op=action.split("/")[1]
+            if op=="pick":self.manual.choose(int(action.split("/")[2]))
+            elif op=="confirm":self.manual.confirm()
+            elif op=="reset":self.manual.retry()
+            else:self.manual.enter(int(op))
         elif action == "tutorial_close":
             self.close_tutorial()
         elif action == "quit":
@@ -733,6 +759,9 @@ class Game:
             self.settings_save()
         elif action == "sound":
             self.profile.sound = not self.profile.sound
+        elif action == "shake":
+            self.profile.shake=(self.profile.shake+1)%3
+            self.settings_save()
         elif action == "creator":
             self.profile.creator = not self.profile.creator
             self.apply_creator()
@@ -803,11 +832,25 @@ class Game:
         return tuple(section for label, section in room.sections.items()
                      if label not in opened and not section.bounds.collidepoint(state.position))
 
+    def footsteps(self,run,distance_moved,running,crouching,quiet=False):
+        # Ignore teleport, dash and scene transitions. Bind the walk cycle to distance.
+        if not .08<distance_moved<22:return
+        stride=40 if running else 31 if crouching else 35
+        before=getattr(run,"stride_phase",0.)
+        run.stride_phase=(before+distance_moved/stride)%2
+        if int(before)==int(run.stride_phase):return
+        self.sound("step_crouch" if quiet or crouching else "step_run" if running else "step_walk")
+        if not quiet and not crouching:
+            if run.state.area!="campus":self.sound("tile")
+            elif run.state.weather in RAIN_WEATHER:self.sound("splash")
+            elif run.state.weather=="snow":self.sound("scuff")
+
     def update(self, dt):
         if self.upgrade_fade:
             combat,preview,left=self.upgrade_fade
             self.upgrade_fade=(combat,preview,left-dt) if left>dt else None
             return
+        if self.scene!="play" and self.field.run:self.field.run.queued=None
         if self.scene == "combat":
             self.combat.update(dt)
             return
@@ -838,8 +881,10 @@ class Game:
             return
         if self.scene != "play":
             return
-        if self.field.page or self.field.run.status=="upgrade":return
-        if state.outbreak and self.field.run.freeze>0:dt*=.55
+        if self.field.page or self.field.run.status=="upgrade":
+            self.field.run.queued=None
+            return
+        world_dt=dt*.42 if state.outbreak and self.field.run.freeze>0 else dt
         self.scare_time = max(0., self.scare_time - dt)
         self.encounters.sync()
         direction, self.running, self.crouching = self.movement_input()
@@ -853,7 +898,7 @@ class Game:
         if floor:
             direction = floor.move_direction(direction)
         before = state.position
-        for event in simulate(state, dt, direction, self.running, self.collides, crouching=self.crouching,battle=self.field.run if state.outbreak else None):
+        for event in simulate(state, world_dt, direction, self.running, self.collides, crouching=self.crouching,battle=self.field.run if state.outbreak else None):
             if event.startswith("door_breach/"):
                 self.notify("event.door_breach")
                 self.cue_scare(event.split("/", 1)[1])
@@ -868,6 +913,7 @@ class Game:
                 self.sound(event)
             else:
                 self.notify("event." + event)
+        self.field.run.move_response=screen_move.normalize() if screen_move else Vector2()
         if screen_move:
             state.facing = facing(screen_move)
         contact = self.story_contact(self.closed_sections())
@@ -897,12 +943,8 @@ class Game:
         self.moving = traveled > .12
         if self.moving and not state.riding:
             sprint = self.running and not state.exhausted
-            stride = 40 if sprint else 31 if self.crouching else 35
-            self.step_distance += traveled
-            if self.step_distance >= stride:
-                self.step_distance %= stride
-                quiet = state.elapsed < state.event_progress.get("quiet_until", 0)
-                self.sound("step_crouch" if self.crouching or quiet else "step_run" if sprint else "step_walk")
+            quiet = state.elapsed < state.event_progress.get("quiet_until", 0)
+            self.footsteps(self.field.run,traveled,sprint,self.crouching,quiet)
         if state.death:
             self.store.save(state)
             self.resume_run = None
@@ -923,7 +965,7 @@ class Game:
         self.sighting_check = state.elapsed + .45
         self.map_sightings = {key: (point, time) for key, (point, time) in self.map_sightings.items()
                               if state.elapsed - time <= SIGHTING_SECONDS}
-        sight_range = (NIGHT_SIGHTING_RANGE if state.night else 360) * WEATHER_EFFECTS[state.weather].sighting_range
+        sight_range = (NIGHT_SIGHTING_RANGE if state.night else 360) * state.climate.sighting_range
         for key, actor in nearby_targets(state, "campus"):
             if (actor.infected and not actor.concealed and
                     distance(actor.position, state.position) <= sight_range and
@@ -1715,7 +1757,7 @@ class Game:
 
     def start_cure_evacuation(self):
         state = self.run_state
-        state.evac_until=state.elapsed+MODES[state.difficulty].evac
+        state.evac_until=state.elapsed+rules_for(state).evac
         if state.cure_protected_route:
             room = self.rooms[state.area]
             near_exit = next((p for p in self.slots.walkable_cells(room.entry, 18, self.collides)
@@ -1776,13 +1818,13 @@ class Game:
                 state.guard_state = "left"
         state.observe("sealed")
         progress = self.outbreak.progress
-        if state.cleared_fights and state.seed not in progress.completed_campaigns:
+        if not state.sandbox.get("trial") and state.cleared_fights and state.seed not in progress.completed_campaigns:
             progress.completed_campaigns.append(state.seed)
             progress.points += 1
             progress.victories += 1
             self.outbreak.save()
         state.ending = ending
-        self.reward=self.unlocks.on_game_clear(state.run_id)
+        self.reward="" if state.sandbox.get("trial") else self.unlocks.on_game_clear(state.run_id)
         self.scene = "ending"
         self.end_time = 0
         self.resume_run = None
@@ -2099,6 +2141,7 @@ class Game:
         if self.desktop:
             self.canvas.begin()
             self.canvas.fx.zoom=1.
+            self.canvas.fx.shake_scale=(0.,.4,1.)[self.profile.shake]
         self.buttons.clear()
         self.hotbar.clear()
         self.attack_blockers.clear()
@@ -2108,11 +2151,14 @@ class Game:
         elif self.scene == "outbreak":
             self.outbreak.draw(mouse)
         elif self.scene == "tutorial":
+            if self.manual is None:self.manual=Manual(self)
             self.draw_tutorial(mouse)
         elif self.scene == "intro":
             self.draw_intro(mouse)
         elif self.scene == "incident":
             self.draw_incident(mouse)
+        elif self.scene=="sandbox":
+            self.sandbox.draw(mouse)
         elif self.scene=="setup":
             field_notes.setup(self,mouse)
         elif self.scene in ("title", "codex", "profile", "confirm"):
@@ -2148,53 +2194,8 @@ class Game:
             self.buttons.clear()
         if not self.desktop or self.scene in ("title","profile","confirm"): self.theme.post_process(self.canvas, pygame.time.get_ticks())
 
-    def draw_tutorial(self, mouse):
-        tick = pygame.time.get_ticks()
-        self.draw_menu_backdrop(tick)
-        self.shade((9,17,16,153))
-        self.frame((140, 106, 1000, 506), self.tr("ui.tutorial"))
-        page = TUTORIAL_STEPS[self.tutorial_page]
-        prefix = "tutorial." + page
-        self.words(self.tr(prefix+".title"),(176,205),29,GOLD,True)
-        self.lines(self.tr(prefix+".text"),(176,259),19,451,MUTED)
-        self.panel(TUTORIAL_YARD,PANEL)
-        if page == "movement":
-            for x in range(TUTORIAL_YARD.left+20,TUTORIAL_YARD.right,27):
-                pygame.draw.line(self.canvas,LINE,(x,TUTORIAL_YARD.top+17),(x,TUTORIAL_YARD.bottom-17))
-            for y in range(TUTORIAL_YARD.top+17,TUTORIAL_YARD.bottom,27):
-                pygame.draw.line(self.canvas,LINE,(TUTORIAL_YARD.left+15,y),(TUTORIAL_YARD.right-15,y))
-            self.world.characters.draw(self.canvas, self.tutorial_position, self.tutorial_facing,
-                                       self.tutorial_moving, self.profile.appearance, tick,player=True,
-                                       crouching=self.tutorial_crouching)
-            exercises = (("WASD","move"),("Shift","sprint"),("Ctrl","crouch"))
-        elif page == "supplies":
-            for i, item in enumerate(("food","water")):
-                rect = pygame.Rect(724+i*169,287,148,94)
-                selected = self.tutorial_item == i
-                self.panel(rect,INK,GOLD if selected else LINE)
-                self.interface.keycap(self.canvas,str(i+1),(rect.x+9,rect.y+8,24,23),selected=selected)
-                self.gear_icon(item,(rect.centerx,rect.y+39),BLUE if i else GOLD)
-                self.fit_words(self.tr("gear."+item),rect.move(0,31).center,17,136,anchor="center")
-            supply_status = "used" if "use" in self.tutorial_checks else "found" if "search" in self.tutorial_checks else "closed"
-            self.fit_words(self.tr("tutorial.supplies."+supply_status),(889,417),17,374,MUTED,anchor="center")
-            exercises = (("F","search"),("Space","use"))
-        else:
-            for i, (key, look) in enumerate((("M","map"),("J","journal"))):
-                y = 261 + i*88
-                self.interface.keycap(self.canvas,key,(705,y,31,31),selected=look in self.tutorial_checks)
-                self.fit_words(self.tr("tutorial."+look+".label"),(746,y-1),20,318,PAPER,True)
-                self.lines(self.tr("tutorial."+look+".detail"),(746,y+33),15,315,MUTED)
-            exercises = (("M","map"),("J","journal"))
-        for i,(key,check) in enumerate(exercises):
-            y = 382+i*47
-            self.interface.keycap(self.canvas,key,(177,y,58,29),selected=check in self.tutorial_checks)
-            self.fit_words(self.tr("tutorial.practice."+check),(249,y+14),17,394,
-                           GOLD if check in self.tutorial_checks else PAPER,anchor="midleft")
-        self.button_key((175,534,145,41),"back","tutorial_previous",mouse,enabled=self.tutorial_page>0)
-        self.button_key((336,534,172,41),"tutorial_skip","tutorial_close",mouse,keycap="Esc")
-        self.words(f"{self.tutorial_page+1} / {len(TUTORIAL_STEPS)}",(625,556),16,MUTED,anchor="center")
-        self.button_key((860,534,242,41),"tutorial_done" if self.tutorial_page==len(TUTORIAL_STEPS)-1 else
-                        "tutorial_next","tutorial_next",mouse,accent=True,keycap="Enter")
+    def draw_tutorial(self,mouse):
+        self.manual.draw(mouse)
 
     def draw_menu(self, mouse):
         tick = pygame.time.get_ticks()
@@ -2329,7 +2330,7 @@ class Game:
         tick = pygame.time.get_ticks()
         self.world.draw_view(self.canvas, camera, (), self.paper_actor(state.position), False, tick,
                              enemies=(attacker,), survivors=(victim, technician, *self.incident_fleeing()),
-                             rain_strength=RAIN_STRENGTH.get(state.weather, 0))
+                             rain_strength=RAIN_STRENGTH.get(state.weather, 0)*state.factor("visual"))
         self.weather_fx(state.weather, state.night, tick, focus=point - camera.topleft)
         self.push_in(point - camera.topleft, .11 + .12*approach + .08*impact)
         place = self.tr("route.place." + state.incident_site)
@@ -2382,11 +2383,14 @@ class Game:
             player = self.paper_actor(state.position, state.facing, crouching=self.crouching)
             self.world.draw_view(self.canvas, camera, (), player,
                                  self.moving, tick, state.riding, enemies, humans, clear_view=True, windows=windows,
-                                 rain_strength=RAIN_STRENGTH.get(weather, 0))
+                                 rain_strength=RAIN_STRENGTH.get(weather, 0)*state.factor("visual"))
             self.world.underfoot=None
             for enemy in enemies:
                 x, y = Vector2(enemy.position)-offset
-                if SIZE.collidepoint(x,y) and visible(state.position, enemy.position, self.world.collides):
+                needs_mark=(enemy.marked or enemy.elite or enemy.hit_until>state.elapsed
+                            or enemy.stunned or enemy.reveal or enemy.windup
+                            or (x-mouse[0])**2+(y-31-mouse[1])**2<39**2)
+                if needs_mark and SIZE.collidepoint(x,y) and visible(state.position,enemy.position,self.world.collides):
                     self.enemy_mark(enemy, (x,y))
         else:
             offset = Vector2()
@@ -2689,7 +2693,8 @@ class Game:
             camera = (0,0)
             if not indoors and self.run_state and self.run_state.area == "campus":
                 camera = self.world.camera_for(*self.run_state.position).topleft
-            return self.canvas.post(weather=weather,night=night,focus=focus,indoors=indoors,camera=camera,
+            visual=self.run_state.factor("visual") if self.run_state and not intro else 1.
+            return self.canvas.post(visual=visual,weather=weather,night=night,focus=focus,indoors=indoors,camera=camera,
                                     blackout=blackout,powered=powered,dusk=dusk)
         self.theme.world_light(self.canvas, self.weather_art, weather, night, tick, focus=focus,
                                cinematic=intro, blackout=blackout, indoors=indoors, powered=powered, dusk=dusk)
@@ -2698,8 +2703,9 @@ class Game:
         state = self.run_state
         powered = indoors and any(station.effect == "power" and station.key in state.station_uses
                                   for station in self.stations[state.area].values())
-        self.weather_fx(state.weather, state.night, tick, focus=focus, blackout=state.blackout,
-                        indoors=indoors, powered=powered, dusk=state.minute >= 17*60+30)
+        blackout=state.blackout and (indoors or state.sandbox.get("light","auto")=="auto")
+        self.weather_fx(state.weather, state.night, tick, focus=focus, blackout=blackout,
+                        indoors=indoors, powered=powered, dusk=state.dusk)
 
     def draw_hud(self, mouse):
         state = self.run_state
@@ -3113,15 +3119,16 @@ class Game:
             ("setting_demo", self.tr("ui.state_on" if self.profile.demo_mode else "ui.state_off"), "demo_mode"),
             ("setting_audio", self.tr("ui.state_on" if self.profile.sound else "ui.state_off"), "sound"),
             ("setting_scares", self.tr("ui.state_on" if self.profile.scares else "ui.state_off"), "scares"),
+            ("shake", self.field.t(("關閉","輕微","標準")[self.profile.shake],("Off","Low","Standard")[self.profile.shake]), "shake"),
             ("creator", self.tr("ui.state_on" if self.profile.creator else "ui.state_off"), "creator"),
         )
         for i,(label,value,action) in enumerate(rows):
-            y = 146+i*57
+            y = 137+i*54
             self.panel((338,y,604,52),PANEL)
-            title = self.field.t("創作者模式・無敵","Creator mode · Invincible") if action == "creator" else self.tr("ui."+label)
+            title = self.field.t("鏡頭震動","Camera shake") if action=="shake" else self.field.t("創作者模式・無敵","Creator mode · Invincible") if action == "creator" else self.tr("ui."+label)
             self.fit_words(title,(358,y+27),18,250,GOLD if action=="creator" else PAPER,True,"midleft")
             self.button((626,y+4,295,44),value,action,mouse,keycap="F11" if action=="screen" else None)
-        self.lines(self.field.t("開啟後免疫傷害與感染，飽足和水分停止消耗。","Prevents damage, infection, hunger and thirst."),(352,505),15,255,MUTED)
+        self.lines(self.field.t("開啟後免疫傷害與感染，飽足和水分停止消耗。","Prevents damage, infection, hunger and thirst."),(352,525),15,255,MUTED)
         self.button_key((626, 558, 295, 45), "back", "settings_back", mouse, accent=True)
 
     def draw_story_card(self, mouse):
@@ -3743,6 +3750,7 @@ class Game:
             n=len(self.unlocks.data["unlocked"])
             t=self.field.t
             new=t(*vfx_and_ui.EXTRA[self.reward][:2]) if self.reward else t("全部習得","Complete")
+            if state.sandbox.get("trial"):new=t("試用局，不計進度","Trial run · no rewards")
             self.panel((282,608,716,61))
             self.words(t(f"通關 {self.unlocks.data['clears']} 次　／　永久解鎖 {n} / 6　　{new}",f"Clears {self.unlocks.data['clears']}   /   Skills {n}/6   {new}"),(640,639),19,GOLD,True,"center")
         self.button_key((330, 510, 277, 48), "title_menu","title",mouse)

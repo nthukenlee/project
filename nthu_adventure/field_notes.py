@@ -12,8 +12,9 @@ OCHRE=(244,201,128)
 WHITE=(246,239,218)
 DIM=(176,192,179)
 WASH=(16,29,29,204)
-MODENAMES={"normal":("普通","Normal"),"story":("劇情","Story"),"nightmare":("噩夢","Nightmare")}
+MODENAMES={"sandbox":("沙盒","Sandbox"),"normal":("普通","Normal"),"story":("劇情","Story"),"nightmare":("噩夢","Nightmare")}
 DESC={
+"sandbox":("自訂殭屍、生存、技能、首領與天氣。","Customize combat, survival, skills and weather."),
 "normal":("標準補給與警戒速度，適合第一次探索。","Standard supplies and alert speed."),
 "story":("降低傷害與敵人數量，補給較多，預警較長。","Fewer threats, more supplies and longer tells."),
 "nightmare":("補給稀少，敵人更敏銳，首領會追加連招。","Scarce supplies, dense hordes and new combos.")}
@@ -85,14 +86,14 @@ def setup(g,mouse):
     g.words(t("本局難度","Difficulty"),(207,213),17,GREY,True)
     rule(g,207,191,865,GREY)
     rule(g,207,548,865,GREY)
-    for i,k in enumerate(MODES):
-        r=pg.Rect(206,253+92*i,393,83)
+    for i,k in enumerate((*MODES,"sandbox")):
+        r=pg.Rect(206,244+74*i,393,70)
         active=g.mode==k
         if active or r.collidepoint(mouse):ink_hud.wash(g,r,(*SEAL,176) if active else (62,91,82,192),2)
         if active:pg.draw.rect(g.canvas,STAMP,(r.x,r.y,3,r.h))
         g.words(t(*MODENAMES[k]),(r.x+16,r.y+9),20,STAMP if active else PEN,True)
-        g.words(t("撤離 ","Evac ")+f"{MODES[k].evac} s",(r.right-17,r.y+11),15,GREY,False,"topright")
-        g.fit_words(t(*DESC[k]),(r.x+16,r.y+45),15,362,PEN)
+        g.words(t("調整規則  ›","Edit rules  ›") if k=="sandbox" else t("撤離 ","Evac ")+f"{MODES[k].evac} s",(r.right-17,r.y+11),15,GREY,False,"topright")
+        g.fit_words(t(*DESC[k]),(r.x+16,r.y+39),15,362,PEN)
         g.buttons.append((r,"mode/"+k,True))
     ink_hud.item(g,"journal",(663,224),34)
     g.words(t("目擊紀錄","Witness report"),(693,213),17,GREY,True)
@@ -103,7 +104,7 @@ def setup(g,mouse):
               "After the blackout, find the witness on your map. Defend yourself with basic attacks and gather supplies."),(645,399),17,390,PEN)
     g.words(t("左鍵  揮擊     右鍵  重擊     空白鍵  閃避","LMB  Strike    RMB  Heavy    Space  Dodge"),(645,501),15,GREY)
     g.button((207,575,134,43),t("返回","Back"),"setup_back",mouse)
-    g.words(t("1 – 3  選擇難度      Enter  出發","1 – 3  Difficulty      Enter  Set out"),(374,596),15,GREY,False,"midleft")
+    g.words(t("1 – 4  選擇難度      Enter  出發","1 – 4  Difficulty      Enter  Set out"),(374,596),15,GREY,False,"midleft")
     g.button((879,575,193,43),t("進入校園","Depart"),"depart_run",mouse,accent=True)
 
 def status(g,mouse,place):
@@ -120,7 +121,7 @@ def status(g,mouse,place):
         g.words(t("撤離","EVAC")+f"   {max(0,int(s.evac_until-s.elapsed))} s",(641,134),22,OCHRE,True,"center")
     import math
     remaining=math.ceil(s.weather_until-s.elapsed)
-    if s.elapsed>=s.storm_until and 0<remaining<=12:
+    if 0<remaining<=12 and s.next_weather()!=s.weather and (s.elapsed>=s.storm_until or s.sandbox.get("sky")=="cycle"):
         pg.draw.rect(g.canvas,WASH,(22,box.bottom+3,274,25))
         g.fit_words(g.tr("ui.weather_forecast",weather=g.tr("weather."+s.next_weather()),seconds=remaining),
                     (36,box.bottom+16),14,248,WHITE,anchor="midleft")
@@ -158,7 +159,7 @@ def title(g,mouse):
 def skill_records(g):
     known = set(g.unlocks.available)
     # Older saves may contain a skill acquired before the first permanent record.
-    if g.resume_run:
+    if g.resume_run and not g.resume_run.sandbox.get("trial"):
         known.update(g.resume_run.combat_build.get("skills",{}))
         known.update((g.resume_run.boss_save or {}).get("build",{}).get("skills",{}))
     return known.intersection(ui.ALL)

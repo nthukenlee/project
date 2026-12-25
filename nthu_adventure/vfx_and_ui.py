@@ -27,7 +27,7 @@ def base_cooldown(k):
 
 def cooldown(r,k):
     base=base_cooldown(k)
-    return (base-.44*(r.skills[k]-1))*.91**r.mods.get(k,{}).get("haste",0)*(1-.03*r.tree.get("skill",0))
+    return r.state.factor("cooldown")*(base-.44*(r.skills[k]-1))*.91**r.mods.get(k,{}).get("haste",0)*(1-.03*r.tree.get("skill",0))
 
 def cast(r,key,point):
     orig=r.position.copy()
@@ -44,7 +44,7 @@ def cast(r,key,point):
     if key=="arc":
         rain=r.state.area=="campus" and r.state.weather in ("rain","storm")
         z=dict(key="arc",age=0.,tick=.092,p=list(orig),used=[],power=power,
-               hops=3+rank+mod.get("jumps",0)+2*rain)
+               hops=3+rank+mod.get("jumps",0)+round(2*r.state.factor("effects"))*rain)
         if jump(r,z,point):
             r.zones.append(z)
         else:
@@ -143,7 +143,7 @@ def animate(r,dt):
             elif k=="plasma" and tick:
                 r.hurt_with_skill(k,enemy,24*power,-d*39,MINT)
         if k=="spores" and tick and center.distance_to(r.position)<radius:
-            r.hurt_player(11,6)
+            r.hurt_player(11,6,source=center,boss=True)
         if end and k=="gravity":
             r.shock=(center,r.look)
             r.effect("skill_slam",center,GOLD,.28,radius*2.14)
@@ -154,10 +154,25 @@ def animate(r,dt):
         if end:r.zones.remove(z)
 
 def feedback(game,r,project):
+    origin=project(r.position)
+    if r.incoming and r.incoming[1]>r.clock:
+        offset,until=r.incoming
+        d=aim_at(project(r.position+offset)-origin)
+        pivot=origin-(0,32)
+        side=d.rotate(90)
+        tip=pivot+d*(49+8*(until-r.clock))
+        a,b=tip-d*10+side*10,tip-d*10-side*10
+        for color,width in ((INK,7),(RED,4),(TEXT,1)):
+            pg.draw.line(game.canvas,color,a,tip,width)
+            pg.draw.line(game.canvas,color,b,tip,width)
+        if r.trauma and game.desktop:game.canvas.fx.kick(-d,5)
     if game.desktop:
-        if r.trauma: game.canvas.fx.blood()
+        if r.trauma:game.canvas.fx.blood()
+        elif r.impact:
+            direction,power=r.impact
+            game.canvas.fx.kick(project(r.position+direction)-origin,power)
         if r.shock: game.canvas.fx.shockwave(project(r.shock[0]),r.shock[1])
-    r.shock=None
+    r.shock=r.impact=None
     r.trauma=False
 
 def bar(game,x,y,w,h,frac,color,ghost=0):
