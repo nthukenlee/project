@@ -412,8 +412,26 @@ class LastReportTest(unittest.TestCase):
                     g.draw((0, 0))
                     g.update(6)
                     g.draw((0, 0))
+                    self.finish_last_night(g)
                     self.assertIsNone(g.store.load())
         self.assertNotEqual(routes[0], routes[1])
+
+    def finish_last_night(self, game):
+        if not game.reel.active:
+            return
+        self.assertIsNotNone(game.store.load())
+        game.key(pygame.K_RETURN)
+        game.key(pygame.K_RETURN)
+        game.key(pygame.K_SPACE)
+        game.update(2)
+        self.assertEqual(game.reel.data["page"], "reverse")
+        game.action("reel/listen")
+        game.update(1.1)
+        game.key(pygame.K_RETURN)
+        game.key(pygame.K_RETURN)
+        game.key(pygame.K_3)
+        game.key(pygame.K_RETURN)
+        self.assertEqual(game.run_state.event_progress["fate"],"stay")
 
     def test_final_choices_set_all_endings_through_controls(self):
         game = self.game
@@ -489,6 +507,7 @@ class LastReportTest(unittest.TestCase):
                     game.draw((0, 0))
                     game.update(6)
                     game.draw((0, 0))
+                self.finish_last_night(game)
                 self.assertIsNone(game.store.load())
 
     def test_patient_zero_is_rare_and_survives_infection_exposure(self):

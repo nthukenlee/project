@@ -8,7 +8,8 @@ from pathlib import Path
 from random import Random
 from types import SimpleNamespace
 
-from . import graphics as pygame
+from . import graphics as pygame, last_night
+from .phone import Phone
 from pygame import Vector2
 
 from .audio import AudioManager
@@ -189,6 +190,8 @@ class Game:
         self.mode="normal"
         self.reward=""
         self.store.sync=self.sync_progress
+        self.phone=Phone(self)
+        self.reel=last_night.LastNight(self)
         self.outbreak_profile = False
 
     def tr(self, key, **values):
@@ -312,6 +315,8 @@ class Game:
         self.upgrade_fade = None
         self.run_state = self.slots.new(seed, demo_mode=self.profile.demo_mode)
         initialize(self.run_state,self.mode,settings=self.sandbox.cfg,slots=self.slots,available=self.unlocks.available)
+        self.phone.reset()
+        last_night.remember(self)
         self.run_state.traits = self.pending_traits or []
         self.pending_traits = []
         self.apply_creator()
@@ -341,6 +346,7 @@ class Game:
             return
         self.upgrade_fade = None
         self.run_state = self.resume_run
+        self.phone.reset()
         self.apply_creator()
         self.combat.run=None
         if not self.run_state.run_id:self.run_state.run_id="legacy-"+str(self.run_state.seed)
@@ -364,6 +370,12 @@ class Game:
         self.announced_phase = self.run_state.infection_phase
         self.reset_surveys()
         self.encounters.sync()
+        if self.run_state.event_progress.get("reel"):
+            self.scene="ending"
+            page=self.reel.data["page"]
+            if page in ("reverse","audio"):self.sound("ndx_stop" if page=="reverse" else "ndx_memo")
+            self.reward=self.unlocks.data["awards"].get(self.run_state.run_id,"")
+            return
         if self.run_state.pending_fight and self.run_state.pending_fight not in ("opening","echo_log","lock_log","sealed"):
             self.read_story(self.run_state.pending_fight)
         elif self.run_state.pending_fight:
@@ -416,6 +428,9 @@ class Game:
 
     def click(self, mouse, button):
         if self.upgrade_fade: return
+        if self.phone.app:
+            self.phone.click(mouse,button)
+            return
         if button == 1 and self.scene == "profile" and NAME_BOX.collidepoint(mouse):
             if not self.name_focused:
                 self.focus_name(True)
@@ -472,6 +487,15 @@ class Game:
             return
         if key == pygame.K_F11:
             self.set_fullscreen(not self.fullscreen)
+            return
+        if self.reel.active:
+            self.reel.key(key)
+            return
+        if self.phone.app:
+            self.phone.key(key)
+            return
+        if key==pygame.K_TAB and (scene=="ending" or (scene=="play" and not self.field.page and self.field.run.status=="battle" and not self.run_state.infection_until)):
+            self.phone.open()
             return
         if scene=="codex":
             if key == pygame.K_ESCAPE:
@@ -653,6 +677,15 @@ class Game:
 
     def action(self, action):
         self.sound("select")
+        if action.startswith("reel/"):
+            if action=="reel/listen" and self.reel.active:
+                self.reel.data["listen"]=True
+            else:
+                self.reel.action(action[5:])
+            return
+        if action=="phone":
+            self.phone.open("ndx" if self.scene=="ending" else "lock")
+            return
         if action.startswith("sb/"):
             self.sandbox.action(action[3:])
         elif action.startswith("mode/"):
@@ -737,7 +770,9 @@ class Game:
         elif action == "title":
             if self.run_state:
                 self.store.save(self.run_state)
-                if self.run_state.death or self.run_state.ending:
+                if self.run_state.event_progress.get("reel"):
+                    self.resume_run=self.run_state
+                elif self.run_state.death or self.run_state.ending:
                     self.resume_run = None
             self.run_state = None
             self.scene = "title"
@@ -846,6 +881,14 @@ class Game:
             elif run.state.weather=="snow":self.sound("scuff")
 
     def update(self, dt):
+        if self.reel.active:
+            self.reel.update(dt)
+            return
+        if self.phone.app and self.scene not in ("play","ending"):
+            self.phone.close()
+        if self.scene=="ending" and self.phone.app:
+            self.phone.tick(dt)
+            return
         if self.upgrade_fade:
             combat,preview,left=self.upgrade_fade
             self.upgrade_fade=(combat,preview,left-dt) if left>dt else None
@@ -884,10 +927,14 @@ class Game:
         if self.field.page or self.field.run.status=="upgrade":
             self.field.run.queued=None
             return
+        self.phone.tick(dt)
+        if self.phone.app:dt*=.2
         world_dt=dt*.42 if state.outbreak and self.field.run.freeze>0 else dt
         self.scare_time = max(0., self.scare_time - dt)
         self.encounters.sync()
         direction, self.running, self.crouching = self.movement_input()
+        if self.phone.app:
+            direction,self.running,self.crouching=Vector2(),False,False
         self.crouching = self.crouching and not state.riding
         if self.knife_windup and (GEAR[state.selected] != "knife" or state.cure_carrier == "player"):
             self.knife_windup = None
@@ -921,7 +968,9 @@ class Game:
             stroll(state, state.goal, contact, dt, self.collides, 24)
         if state.outbreak and not state.death:
             self.field.tick(dt)
-            if self.scene!="play" or self.field.run.status=="upgrade":return
+            if self.scene!="play" or self.field.run.status=="upgrade":
+                self.phone.close()
+                return
         if self.knife_windup and (state.death or state.infection_until):
             self.knife_windup = None
         if self.knife_windup and state.elapsed >= self.knife_windup[0]:
@@ -1628,8 +1677,14 @@ class Game:
             state.observe(step)
             self.show(title, "route." + step + ".text", place=self.campus_name(state.goal_area))
 
+        if self.scene=="card" and self.card[0]==title:
+            last_night.story_choices(self,step)
+
     def resolve_story(self, action):
         state = self.run_state
+        if action.startswith("story_help_"):
+            last_night.investigate(self,action.removeprefix("story_help_"))
+            return
         if action in ("story_keep_bandage", "story_send_bandage"):
             if not self.fixture_is_available("manifest"):
                 return
@@ -1829,6 +1884,11 @@ class Game:
         self.end_time = 0
         self.resume_run = None
         self.sound("power")
+        self.phone.close()
+        if last_night.can_play(state):
+            self.reel.start()
+        elif tuple(state.route)!=DEMO_STEPS:
+            self.phone.final_message("lost")
 
     def route_hint(self):
         state = self.run_state
@@ -1838,7 +1898,7 @@ class Game:
             name=self.field.t(*self.director.identity(state))
             return self.field.t(f"沿紅色記號追上{name}",f"Follow the red marker to {name}")
         if not state.outbreak:
-            return self.tr("route.wait")
+            return self.field.t("Tab 看室友 NDX5 的訊息。先沿校道找人問問。","Tab · Read your roommate NDX5's message. Ask around campus.")
         if state.goal == "lock_log" and self.handoff_witness():
             return self.tr("route.lock_log.question", place=self.campus_name(state.goal_area))
         if state.goal == "sealed" and not state.cure_plan and state.event_progress.get("confession"):
@@ -2146,7 +2206,9 @@ class Game:
         self.hotbar.clear()
         self.attack_blockers.clear()
         self.world.characters.player_run = None
-        if self.scene == "combat":
+        if self.reel.active:
+            self.reel.draw(mouse)
+        elif self.scene == "combat":
             self.combat.draw(mouse)
         elif self.scene == "outbreak":
             self.outbreak.draw(mouse)
@@ -2165,7 +2227,9 @@ class Game:
             self.draw_menu(mouse)
         elif self.scene in ("play", "card", "pause", "map", "backpack", "journal", "event_log", "clue_log",
                            "death", "ending"):
-            self.draw_play(mouse, hud=self.scene == "play")
+            self.draw_play(mouse, hud=self.scene == "play" and not self.phone.app and not self.phone.take)
+            if self.scene=="play" and self.phone.app and not self.phone.take:
+                vfx_and_ui.vitals(self.field,25,23)
             if self.scene == "pause":
                 self.draw_pause(mouse)
             elif self.scene == "card":
@@ -2184,8 +2248,13 @@ class Game:
                 self.draw_final(mouse)
         elif self.scene == "settings":
             self.draw_settings(mouse)
+        if self.scene=="ending" and self.phone.app and not self.reel.active:
+            self.shade((3,10,14,137))
+        if self.scene in ("play","ending") and not self.reel.active:
+            if self.phone.take:self.phone.photograph()
+            if self.phone.app or (self.scene=="play" and not self.field.page and self.field.run.status=="battle"):
+                self.phone.draw(mouse)
         if self.upgrade_fade and self.desktop:
-            from . import vfx_and_ui
             combat,preview,left=self.upgrade_fade
             alpha=left/.26
             self.canvas.opacity(alpha*alpha*(3-2*alpha))
@@ -2410,6 +2479,17 @@ class Game:
         if state.outbreak:self.field.paint(project,mouse)
         else:self.draw_attack(project)
         self.paint_campus_light(tick, project(state.position), indoors=not outdoor)
+        if self.scene=="play":
+            phone=self.phone
+            if phone.app and state.night and phone.data["power"]:
+                x,y=project(state.position)
+                for radius in (45,32,18):
+                    pygame.draw.circle(self.canvas,(168,219,218,6*phone.data["brightness"]),(x,y-38),radius)
+            beacon=phone.data.get("beacon")
+            if beacon and beacon[0]==state.area and beacon[2]>state.elapsed:
+                p=project(beacon[1])
+                pygame.draw.circle(self.canvas,GOLD,p,16+int(state.elapsed*36)%34,2)
+                self.words(phone.g.field.t("鈴聲","Ringing"),p-(0,46),15,GOLD,True,"center")
         if outdoor and self.debug_grid:
             self.draw_coordinate_grid(camera)
         if not hud:
@@ -3154,7 +3234,12 @@ class Game:
         self.fit_words(self.campus_name(area), (177, 29), 18, 415, MUTED, anchor="midleft")
         self.fit_words(self.tr(title), (1206, 29), 24, 590, PAPER, True, "midright")
         pygame.draw.rect(self.canvas, GOLD, (74, 282, 3, 38))
+        step=title.removeprefix("fixture.")
         content = self.tr(text, **self.card_values)
+        if text.startswith("route."+step+"."):
+            content+=last_night.lead_text(self,step)
+        if step=="lock_log" and self.run_state.event_progress.get("old_rescue"):
+            content+="\n"+self.field.t("你放下武器，那人也鬆開了手。醫護員把人接走了。","You lower your weapon. The stranger lets go. Medics take over.")
         size = 22
         while size > 14 and len(self.fonts.wrapped(content, size, 1105)) * (size + 8) > 166:
             size -= 1
@@ -3162,8 +3247,12 @@ class Game:
         columns = 2 if len(self.options) > 3 else 1
         step = 1144 // columns
         for i, action in enumerate(self.options):
+            label=self.tr("choice."+action)
+            if action.startswith("story_help_"):
+                minutes,prompt,_=last_night.LEADS[action[11:]]
+                label=self.field.t(*prompt)+self.field.t(f"（{minutes} 分鐘）",f" ({minutes} min)")
             self.button((74 + i % columns * step, 451 + i // columns * 51, step - 12, 43),
-                        self.tr("choice." + action), "choice/" + action, mouse, keycap=str(i+1))
+                        label, "choice/" + action, mouse, keycap=str(i+1))
         if self.options:
             self.fit_words(self.field.t("請點選回覆或按對應數字鍵，選定後才會繼續。","Choose a reply or press its number to continue."),
                            (78,680),16,830,GOLD)
@@ -3326,6 +3415,18 @@ class Game:
     def clue_entries(self):
         state = self.run_state
         progress = state.event_progress
+        for clue,place in progress.get("photos_of",{}).items():
+            yield self.field.t("現場照片","Field photograph"),self.campus_name(place)+"  /  "+self.tr("fixture."+clue)
+        for step in reversed(progress.get("investigated",[])):
+            if step in last_night.LEADS:
+                yield self.field.t(*last_night.LABELS[step]),self.field.t(*last_night.LEADS[step][2])
+        if progress.get("strain",0)>1:
+            n=progress["strain"]-1
+            yield self.field.t("護腕異常","Cuff anomaly"),self.field.t(f"功率調高了 {n} 次。感染指標跟著升了 {n} 格。護腕在借用我身體裡的東西。",f"{n} boosts. The marker rose {n} times. The cuff is drawing power from something inside me.")
+        if progress.get("first_skill"):
+            yield "NDX5",self.field.t("護腕有三個插槽。它把我的脈搏記成兩組，體溫只有 32.1 度。","Three slots. Two pulse readings. My temperature is 32.1 °C.")
+        if progress.get("old_rescue"):
+            yield progress["previous_survivor"]["name"],self.field.t("我叫了那個名字。對方停下來了。","I called their name. They stopped.")
         for record in reversed(progress.get("sightings",[])):
             yield self.field.t(*record["name"]),self.campus_name(record["place"])+self.field.t("  ／  已脫離追擊","  /  Escaped")
         for key in reversed(state.observations):
@@ -3679,6 +3780,21 @@ class Game:
 
     def draw_final(self, mouse):
         state = self.run_state
+        fate=state.event_progress.get("fate")
+        if state.ending and fate:
+            self.shade((6,14,19,196))
+            t=self.field.t
+            title,body=last_night.CODAS[fate]
+            self.frame((196,82,888,550),t(*title),accent=GOLD,title_size=36)
+            self.lines(last_night.outcome_line(self),(247,183),17,785,MUTED)
+            self.lines(t(*body),(247,256),22,785,PAPER)
+            note=t("試用局，不計進度","Trial · no rewards") if state.sandbox.get("trial") else t("通關次數　","Clears   ")+str(self.unlocks.data["clears"])
+            if self.reward:note+="    /    "+t("新解鎖　","Unlocked   ")+t(*vfx_and_ui.EXTRA[self.reward][:2])
+            self.fit_words(note,(248,454),17,777,GOLD)
+            self.button((245,515,257,54),t("查看最後訊息　Tab","Final messages   Tab"),"phone",mouse,accent=True)
+            self.button_key((515,515,240,54),"title_menu","title",mouse)
+            self.button_key((770,515,250,54),"again","again",mouse)
+            return
         evacuated = state.ending is not None and state.ending not in (ENDING, BREACH_ENDING, "ward_lost")
         ending_key = "ending." + state.ending if state.ending and state.ending != ENDING else "ending"
         if state.ending == EVACUATION_ENDING and state.cure_plan == "rescue":

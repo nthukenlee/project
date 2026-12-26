@@ -88,7 +88,7 @@ class AudioManager:
                 pygame.mixer.init(frequency=22050, size=-16, channels=1, buffer=512)
             frequency, _, channels = pygame.mixer.get_init()
             for key, freq, duration in (
-                ("spark",1190,.074),("select", 440, .055), ("photo", 780, .10), ("quest", 520, .24),
+                ("tinnitus",2210,.32),("spark",1190,.074),("select", 440, .055), ("photo", 780, .10), ("quest", 520, .24),
                 ("warning", 315, .12), ("call", 125, .48), ("bat", 95, .11), ("power", 63, .33), ("scare", 77, .32),
             ):
                 samples = array("h")
@@ -161,6 +161,10 @@ class AudioManager:
                     self.sounds[f"{stage}_{name}"] = skill_sound(profile,frequency,channels,stage,seed)
                 if name in ("fire", "gravity"):
                     self.sounds[f"release_{name}"] = skill_sound(profile,frequency,channels,"release",seed)
+            for name in ("wake","memo","stop"):
+                path=ROOT / "assets" / "ndx5" / (name+".wav")
+                if path.exists():
+                    self.sounds["ndx_"+name]=pygame.mixer.Sound(str(path))
             names = ("dusk", "night", "pursuit", "arrival", "rain")
             pygame.mixer.set_num_channels(max(18, pygame.mixer.get_num_channels()))
             pygame.mixer.set_reserved(len(names))

@@ -45,6 +45,7 @@ class BossDirector:
 
     def identity(self,state):
         p=state.boss_plan
+        if p.get("echo"):return p["name"]
         boss=p["boss"]
         if boss=="zhe" and "empty_case" in state.observations and "echo_log" in state.observations:
             p["recognized"]=True
@@ -91,6 +92,9 @@ class BossDirector:
             p["name"]=list(SIGHTINGS[boss][1])
         if boss=="spore" and outside and state.weather=="fog":p["name"]=list(SIGHTINGS[boss][1])
         if boss=="spore" and p["name"]==list(ROSTER[boss][0]) and outside:p["name"]=list(SIGHTINGS[boss][0])
+        previous=state.event_progress.get("previous_survivor")
+        if stage=="lock_log" and previous and previous["skills"]:
+            p.update(echo=previous,name=[previous["name"]]*2,boss="mimic",pursuit=False)
         self.identity(state)
         p["supply"]="bandage" if activity in ("first_aid","shelter","rescue_bat") or action=="story_prepare_exit" else "chalk" if outside else "bandage"
         return p

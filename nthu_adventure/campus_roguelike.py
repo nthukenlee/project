@@ -347,6 +347,10 @@ class Growth:
         else:
             mods=self.mods.setdefault(key,{})
             mods[kind]=mods.get(kind,0)+tier
+        if getattr(self,"state",None):
+            p=self.state.event_progress
+            p["strain"]=p.get("strain",0)+1
+            if p["strain"]>1:self.sfx.extend(["power","tinnitus"])
         self.status="battle"
         self.choice_index=-1
         self.choices=[]

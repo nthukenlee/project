@@ -347,6 +347,15 @@ class Characters:
         return pygame.transform.rotozoom(sprite, edge * (-14 if windup else stride_tilt - lean), 1)
 
     def draw_zombie(self, target, position, enemy, tick, *, direction=None):
+        current=self.player_run
+        plan=getattr(getattr(current,"state",None),"boss_plan",{})
+        if getattr(enemy,"boss","") and plan.get("echo"):
+            self.player_run=None
+            try:
+                self.draw(target,position,direction or enemy.facing,enemy.moving,plan["echo"]["look"],tick,1.18,player=True)
+            finally:
+                self.player_run=current
+            return
         if hasattr(target,"sprite") and getattr(enemy,"boss","") in ("","mimic","porter","spore","zhe"):
             return self.infected(target,position,enemy,tick,direction)
         variant = getattr(enemy, "kind", "wanderer")

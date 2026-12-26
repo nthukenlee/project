@@ -138,7 +138,7 @@ class Desktop:
             i=0 if button==1 else 2
             # UI presses must not turn into held attacks after a modal closes.
             g=self.game
-            modal = g.upgrade_fade or g.scene not in ("play","combat","outbreak")
+            modal = g.phone.app or g.upgrade_fade or g.scene not in ("play","combat","outbreak")
             if not modal:
                 mode = {"play":g.field,"combat":g.combat,"outbreak":g.outbreak}[g.scene]
                 modal = mode.page or not mode.run or mode.run.status!="battle"

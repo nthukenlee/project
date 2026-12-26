@@ -206,11 +206,12 @@ def upgrade(c,mouse,preview=None):
             line=c.t("你在隨身物資裡翻出接應組留下的護腕。紙條上寫著「裝一片，按側鍵」。","You find a rescue cuff in your supplies. Insert one chip and press the side switch.")
         else:
             lead=c.t("你把繃帶遞了出去。","You hand over the bandage. ") if scene["sent"] else c.t("你收起最後一卷繃帶。","You pocket the last bandage. ")
-            line=lead+c.t("目擊者翻開急救袋，把護腕扣上你的手。「救援隊留下的。只剩一格電，先挑一片裝上。」","The witness straps a rescue cuff to your wrist. “One charge left. Pick a chip.”")
+            line=lead+c.t("「NDX5 託我把救援護腕給你。戴好，先裝一片。」螢幕跳出兩組脈搏。他愣了一下。「你有被咬嗎？」","“NDX5 left you this rescue cuff. Fit a chip.” Two pulses appear. “Were you bitten?”")
         g.fit_words(line,(640,113),18,1090,TEXT,False,"center")
         g.words(c.t("裝入第一片   /   1    2    3","Install a chip   /   1    2    3"),(640,155),16,GOLD,True,"center")
     else:
-        g.words(c.t("戰技精進","Skill upgrade"),(640,100),30,TEXT,True,"center")
+        g.words(c.t("護腕校正","Cuff calibration"),(640,86),30,TEXT,True,"center")
+        g.words(c.t("兩組脈搏愈來愈接近。每次提高輸出，耳鳴就更久。","The two pulses converge. With each boost the ringing lasts longer."),(640,120),16,TEXT,False,"center")
         g.words(c.t("選擇一項強化","Select an upgrade")+f"     /     {len(r.skills)}  ·  3",(640,147),16,FAINT,False,"center")
     for i,(k,kind,tier) in enumerate(r.choices):
         x=173+i*318

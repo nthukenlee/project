@@ -627,7 +627,8 @@ class RunStore:
 
     def save(self, run):
         if hasattr(self,"sync"): self.sync(run)
-        self.write("run", {"closed": run.death or run.ending} if run.death or run.ending else asdict(run))
+        closed=run.death or (run.ending and not run.event_progress.get("reel"))
+        self.write("run", {"closed": run.death or run.ending} if closed else asdict(run))
 
     def load(self):
         return self.read("run", lambda data: None if data.get("closed") else Run.read(data))
@@ -1617,6 +1618,12 @@ def simulate(run, dt, direction, sprinting, collides, *, crouching=False, battle
             enemy.moving = False
             continue
         gap_to_player = distance(enemy.position, run.position)
+        if (enemy_id.startswith("wave_trial_") and gap_to_player<126 and
+                not enemy.windup and not run.event_progress.get("hesitated")):
+            run.event_progress["hesitated"]=True
+            enemy.stunned=.86
+            enemy.moving=False
+            continue
         if enemy.concealed:
             enemy.moving = False
             if gap_to_player <= 99 * vision and visible(enemy.position, run.position, collides):

@@ -36,6 +36,10 @@ DIRECTIONS = ((GRID_STEP, 0), (-GRID_STEP, 0), (0, GRID_STEP), (0, -GRID_STEP))
 
 
 def danger_disk(enemy):
+    if enemy.attack.startswith("echo_"):
+        skill=enemy.attack[5:]
+        if skill in ("pulse","frost","plasma","brace","latch"):return enemy.position,136
+        return enemy.target,104 if skill in ("fire","gravity","slam") else 78
     if enemy.attack=="pool":
         return enemy.target, 104 if enemy.phase==1 else 130
     if enemy.attack=="signal":
@@ -349,6 +353,9 @@ class CampusBattle(Growth,OutbreakRun):
         if plan.get("material")=="timber" and enemy.boss=="spore":attacks+=("pool",)
         offset=plan.get("pattern",0)
         enemy.attack=attacks[(enemy.pattern+offset)%len(attacks)]
+        if plan.get("echo"):
+            skills=plan["echo"]["skills"]
+            enemy.attack="echo_"+skills[enemy.pattern%len(skills)]
         enemy.pattern += 1
         self.sfx.append("tell_"+enemy.boss)
         enemy.target = Vector2(self.position)
@@ -364,7 +371,21 @@ class CampusBattle(Growth,OutbreakRun):
         center, radius = danger_disk(enemy)
         self.effect("impact",center,BOSS_COLORS[enemy.boss],.47,radius*2.65)
         self.shock=(enemy.target.copy(),aim_at(enemy.target-enemy.position))
-        if enemy.attack=="pool":
+        if enemy.attack.startswith("echo_"):
+            skill=enemy.attack[5:]
+            heading=aim_at(enemy.target-enemy.position)
+            self.sfx.append("cast_"+skill)
+            self.effect("skill_"+skill,center,ui.ICE,.68,radius*2.45,heading)
+            if skill in ("wall","relay","zigzag","stalk","counter","rush","slam"):
+                enemy.position=self.advance(enemy.position,heading,min(200,enemy.position.distance_to(center)),18)
+            if skill=="fire":
+                self.zones.append(dict(key="spores",p=list(center),age=0.,life=2.7,tick=0.,r=radius,power=1))
+            if self.position.distance_to(center)<=radius and self.line_clear(center,self.position) and self.line_clear(enemy.position,center):
+                self.hurt_player(16+enemy.phase*2,6,source=enemy.position,boss=True)
+                if skill in ("gravity","frost","plasma","pulse") and not self.state.creator:
+                    self.position=self.move(self.position,aim_at(self.position-center)*(-48 if skill=="gravity" else 32))
+            enemy.rest,enemy.cooldown=.68,.89
+        elif enemy.attack=="pool":
             self.zones.append(dict(key="spores",p=list(enemy.target),age=0,life=4.2,tick=0,r=radius,power=1))
             self.effect("skill_spores",enemy.target,BOSS_COLORS["spore"],1.2,radius*2.4)
             enemy.rest,enemy.cooldown=.57,.82
@@ -396,6 +417,15 @@ class CampusBattle(Growth,OutbreakRun):
 
     def interact(self):
         plan=self.state.boss_plan
+        if plan.get("echo"):
+            boss=next((e for e in self.enemies if e.boss and e.phase==2 and e.hp>0),None)
+            if boss and self.position.distance_to(boss.position)<116 and self.line_clear(self.position,boss.position):
+                self.state.event_progress["old_rescue"]=True
+                self.effect("mend",boss.position,ui.MINT,.82,135)
+                self.enemies.remove(boss)
+                self.boss_defeated=True
+                self.sfx.append("quest")
+                return True
         if plan.get("kit") and self.position.distance_to(plan["kit"])<=51:
             k=plan.get("supply","bandage")
             self.charges[k]=min(6,self.charges.get(k,0)+2)
@@ -618,6 +648,7 @@ class StoryCombat:
             self.chain = self.chain + hits if run.clock < self.chain_until else hits
             self.chain_until = run.clock + 1.45
         if run.hp < health:
+            if run.hp<=30:self.game.phone.data["crack"]=True
             self.chain=0
         boss = next((enemy for enemy in run.enemies if enemy.boss), None)
         # A pending draft must be confirmed before a phase transition can detach this battle.
@@ -804,6 +835,8 @@ class StoryCombat:
         self.game.words(self.name(name), (640, 539), 29, PAPER, True, "midtop")
         label = self.name(hint) if self.cutin_phase == 1 else self.name(TELLS[PATTERNS[boss.boss][1][0]])
         if self.game.run_state.boss_plan.get("recognized"):label=self.t("是照片裡那個人。阿哲！","The one from the photograph. A-Zhe!")
+        if self.game.run_state.boss_plan.get("echo"):
+            label=self.t("這件外套你見過。半血後靠近按 F，試著叫醒對方。","That jacket looks familiar. At half health, approach and press F to bring them back.")
         self.game.words(label, (640, 588), 17, tone, True, "center")
 
     def ground_fx(self,project):
@@ -946,8 +979,11 @@ class StoryCombat:
                 near_top=min(run.position.y,boss.position.y)<225
                 y=551 if near_top and max(run.position.y,boss.position.y)<510 else 96
                 wash(g,(426,y-21,428,57),(17,12,15,235),2)
-                g.words(self.name(TELLS.get(boss.attack,hint)), (640,y), 17, PAPER, True, "center")
+                warning=self.name(ui.ALL[boss.attack[5:]]) if boss.attack.startswith("echo_") else self.name(TELLS.get(boss.attack,hint))
+                g.words(warning, (640,y), 17, PAPER, True, "center")
                 self.meter((495,y+17,290,4),progress,RED if progress>.7 else tone)
+        if state.boss_plan.get("echo") and boss and boss.phase==2:
+            g.fit_words(self.t("靠近按 F 喊出名字，救回對方","Move close and press F to call their name"),(640,594),17,560,GOLD,True,"center")
         if self.chain >= 2 and run.clock < self.chain_until:
             g.words(self.t(f"{self.chain} 連擊", f"{self.chain} hits"), (1219, 142), 28, GOLD, True, "topright")
 

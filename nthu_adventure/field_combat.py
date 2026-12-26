@@ -273,7 +273,7 @@ class FieldCombat(StoryCombat):
         r.sync(g)
         if s.infection_until: return
         if g.director.follow():return
-        if g.desktop and any(g.desktop.buttons):
+        if g.desktop and not g.phone.app and any(g.desktop.buttons):
             mouse=g.mouse()
             if g.canvas.get_rect().collidepoint(mouse) and not any(rect.collidepoint(mouse) for rect in g.attack_blockers) and not any(rect.collidepoint(mouse) for rect,_,_ in g.buttons):
                 self.attack(mouse,3 if g.desktop.buttons[2] else 1,tap=False)
