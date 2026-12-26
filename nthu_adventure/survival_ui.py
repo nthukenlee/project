@@ -3,9 +3,11 @@ from dataclasses import dataclass
 import math
 
 from . import graphics as pygame
-from .ui import glyph
+from .ui import glyph, system_font
 
-from .constants import ROOT, TILE, WINDOW_SIZE
+from .constants import (
+    FONT_MONO_CANDIDATES, FONT_SERIF_CANDIDATES, ROOT, TILE, WINDOW_SIZE,
+)
 from .content import (
     BUILDINGS, ISLANDS, LANDSCAPES, OUTDOOR_STAGE, ROADS, SPORTS_FIELDS,
     SPORTS_FIELD_TRACK_SCALE, WALKWAYS, WATERS,
@@ -241,7 +243,7 @@ class InterfaceArt:
 
     def mono(self,target,text,point,size,color=PAPER,anchor="topleft"):
         if size not in self.mono_fonts:
-            self.mono_fonts[size] = pygame.font.SysFont("consolas",size)
+            self.mono_fonts[size] = system_font(size,FONT_MONO_CANDIDATES)
         label = glyph(self.mono_fonts[size],str(text),tuple(color))
         rect = label.get_rect()
         setattr(rect,anchor,point)
@@ -249,12 +251,11 @@ class InterfaceArt:
         return rect
 
     def heading(self, target, text, point, size, width, language, color=PAPER):
-        family = ("georgia" if language == "en" else
-                  "notoseriftc,pmingliu,mingliu,microsoftjhenghei")
+        families = ("Georgia", *FONT_SERIF_CANDIDATES) if language == "en" else tuple(FONT_SERIF_CANDIDATES)
         while size >= 11:
-            key = (family,size)
+            key = (families,size)
             if key not in self.serif_fonts:
-                self.serif_fonts[key] = pygame.font.SysFont(family,size,bold=True)
+                self.serif_fonts[key] = system_font(size,families,bold=True)
             font = self.serif_fonts[key]
             if font.size(text)[0] <= width or size == 11:
                 label = glyph(font,text,tuple(color))

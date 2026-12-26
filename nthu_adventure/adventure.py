@@ -115,7 +115,6 @@ class CampusAdventure:
         self.state.player_x, self.state.player_y = tile_center(SPAWN_TILE)
         self.state.time_minutes = 18 * 60
         game._ensure_walkable()
-        game.riding_bike = False
         game.running_fast = False
         game.player_moving = False
         self.state.adventure_step = 'lawn'

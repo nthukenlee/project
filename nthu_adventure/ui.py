@@ -2,6 +2,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import re
 from . import graphics as pygame
+from .constants import FONT_CANDIDATES
 
 INK=(42,57,51)
 PAPER=(247,244,234)
@@ -14,9 +15,18 @@ from functools import lru_cache
 def glyph(font,text,color):
     return font.render(text,True,color)
 
+def font_path(families=FONT_CANDIDATES):
+    return next((path for family in families
+                 if (path := pygame.font.match_font(family))), None)
+
+def system_font(size,families=FONT_CANDIDATES,bold=False):
+    font=pygame.font.Font(font_path(families),size)
+    font.set_bold(bold)
+    return font
+
 class FontBook:
     def __init__(self):
-        self.name=pygame.font.match_font('microsoftjhenghei') or pygame.font.match_font('notosanscjktc') or pygame.font.match_font('arial')
+        self.name=font_path()
         self.cache={}
     def get(self,size,bold=False):
         key=(size,bold)

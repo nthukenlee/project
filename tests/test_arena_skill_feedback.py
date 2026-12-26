@@ -5,6 +5,7 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+import pygame
 from pygame import Rect, Vector2 as V
 from nthu_adventure.audio import SKILL_SOUNDS
 from nthu_adventure.outbreak_run import FIELD, Progress, Shot
@@ -126,3 +127,20 @@ class ArenaAndSkillTests(unittest.TestCase):
             g.resume_run=g.store.load()
             g.resume()
             self.assertEqual(g.run_state.boss_plan["furniture"],state.boss_plan["furniture"])
+
+    def test_indoor_combat_does_not_leave_underfoot_callback_on_shared_world(self):
+        with TemporaryDirectory() as directory:
+            g = Game(Path(directory),gpu=False)
+            self.addCleanup(pygame.quit)
+            self.addCleanup(g.audio.close)
+            g.begin(5)
+            g.finish_intro()
+            state=g.run_state
+            state.start_outbreak()
+            state.area="engineering_1"
+            state.position=g.rooms[state.area].story_point
+            self.assertTrue(g.combat.start("echo_log","story_primary"))
+
+            g.combat.draw((0,0))
+
+            self.assertIsNone(g.world.underfoot)

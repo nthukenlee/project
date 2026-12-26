@@ -25,6 +25,17 @@ from nthu_adventure.survival_game import (
     CAMPUS_MINIMAP_SCALE, INDOOR_MINIMAP_SCALE, MAP_PAGE_SIZE, MINIMAP_PANEL, SIGHTING_SECONDS, Game,
 )
 from nthu_adventure.survival_ui import BLUE, GOLD, icon
+from nthu_adventure.ui import FontBook
+
+
+class FontResolutionTests(unittest.TestCase):
+    def test_portable_cjk_font_is_preferred_when_available(self):
+        matches = {
+            "Noto Sans CJK TC": "/fonts/noto-cjk-tc.ttf",
+            "Microsoft JhengHei": "/fonts/microsoft-jhenghei.ttf",
+        }
+        with patch("pygame.font.match_font", side_effect=lambda family: matches.get(family)):
+            self.assertEqual(FontBook().name, matches["Noto Sans CJK TC"])
 
 
 def walkable_steps(start, goal, collision, step=5):
@@ -1179,7 +1190,6 @@ class LastReportTest(unittest.TestCase):
                     with patch.object(characters, "sprite", wraps=characters.sprite) as sprites:
                         game.draw_play((0, 0), False)
                         self.assertTrue(any(call.kwargs.get("crouching") for call in sprites.call_args_list))
-        self.assertFalse(run.riding)
 
     def test_weather_forecast_matches_saved_weather_and_next_transition(self):
         game = self.game
@@ -1223,7 +1233,7 @@ class LastReportTest(unittest.TestCase):
             run.add_gear(item)
         game.draw((0, 0))
         self.assertEqual(len(game.hotbar), 5)
-        self.assertNotIn(GEAR.index("key"), game.hotbar)
+        self.assertIn(GEAR.index("key"), game.hotbar)
         backpack = next(rect for rect, action, _ in game.buttons if action == "backpack")
         game.click(backpack.center, 1)
         self.assertEqual(game.scene, "backpack")
@@ -1234,20 +1244,13 @@ class LastReportTest(unittest.TestCase):
         game.update(.1)
         self.assertEqual(run.elapsed, elapsed)
 
-        game.click(slots[f"backpack_slot/{GEAR.index('bike')}"].center, 1)
-        self.assertEqual(GEAR[run.selected], "bike")
         game.key(pygame.K_b)
         self.assertEqual(game.scene, "play")
-        self.assertFalse(run.riding)
         game.draw((0, 0))
         self.assertEqual(len(game.hotbar), 5)
         self.assertIn(run.selected, game.hotbar)
-        game.key(pygame.K_SPACE)
-        self.assertTrue(run.riding)
-
-        game.key(pygame.K_b)
-        self.assertTrue(run.riding)
         game.key(pygame.K_2)
+        game.key(pygame.K_b)
         run.thirst = 45
         game.draw((0, 0))
         use_button = next(rect for rect, action, enabled in game.buttons if action == "backpack_use" and enabled)
@@ -1325,17 +1328,12 @@ class LastReportTest(unittest.TestCase):
         simulate(infected, 1.4, pygame.Vector2(), False, lambda _: False)
         self.assertEqual(infected.death, "contamination")
 
-    def test_bicycle_and_blocked_side_exit_have_distinct_gates(self):
+    def test_bicycle_is_absent_and_blocked_side_exit_remains_distinct(self):
         game = self.game
         run = game.run_state
-        bike = next(cache for cache in run.caches if cache.item == "bike")
-        run.area, run.position = bike.area, bike.position
-        game.interact()
-        self.assertFalse(bike.taken)
-        run.add_gear("key")
-        game.interact()
-        self.assertEqual(run.pack["bike"], 1)
-        self.assertEqual(run.pack["key"], 1)
+        self.assertNotIn("bike", GEAR)
+        self.assertNotIn("bike", run.pack)
+        self.assertFalse(any(cache.item == "bike" for cache in run.caches))
 
         building = "gym"
         run.area, run.position = building, game.slots.side_entries[building]
@@ -1383,6 +1381,8 @@ class LastReportTest(unittest.TestCase):
         payload = asdict(self.game.run_state)
         payload["pack"] = {"food": 1, "water": 0, "bat": 1, "lamp": 1, "cell": 3, "bike": 1}
         payload["selected"] = 5
+        payload["riding"] = True
+        payload["caches"].append(asdict(Cache("access/bike", "campus", (10, 10), "bike", container="bike")))
         payload["battery"], payload["lamp_on"] = 63, True
         payload["access_ready"] = False
         payload["actors"]["enemy_0"]["kind"] = "wanderer"
@@ -1391,8 +1391,20 @@ class LastReportTest(unittest.TestCase):
         self.game.slots.restore_access(old)
         self.assertEqual(old.actors["enemy_0"].kind, "hunter")
         self.assertEqual(tuple(old.pack), GEAR)
-        self.assertEqual(GEAR[old.selected], "bike")
+        self.assertEqual(GEAR[old.selected], "food")
+        self.assertFalse(hasattr(old, "riding"))
+        self.assertFalse(any(cache.item == "bike" for cache in old.caches))
         self.assertTrue(any(cache.item == "key" and cache.area not in old.locked for cache in old.caches))
+
+    def test_old_bike_selection_resets_when_reading_current_gear_save(self):
+        from dataclasses import asdict
+        payload = asdict(self.game.run_state)
+        payload["pack"] = {"food": 1, "water": 1, "key": 1, "bike": 1, "knife": 1, "bandage": 1}
+        payload["selected"] = 3
+        self.assertEqual(GEAR[Run.read(payload).selected], "food")
+
+        payload["selected"] = 4
+        self.assertEqual(GEAR[Run.read(payload).selected], "knife")
 
     def test_save_roundtrip_and_corrupt_backup(self):
         with tempfile.TemporaryDirectory() as directory:

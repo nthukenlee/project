@@ -65,7 +65,6 @@
   "survival.gear.water": "飲水",
   "survival.gear.lamp": "手電筒",
   "survival.gear.cell": "電池",
-  "survival.gear.bike": "自行車",
   "survival.room.court": "一樓中庭",
   "survival.room.115": "115 教室",
   "survival.room.113": "113 展覽廳",
@@ -151,12 +150,10 @@
   "survival.event.full": "目前不需要補充。",
   "survival.event.empty_battery": "手電筒沒電了。",
   "survival.event.no_charge": "需要手電筒，且電量低於 85%。",
-  "survival.event.bike_outside": "到戶外才能騎車。",
   "survival.event.used_food": "吃了食物。",
   "survival.event.used_water": "喝了水。",
   "survival.event.used_lamp": "已切換手電筒。",
   "survival.event.used_cell": "已更換電池。",
-  "survival.event.used_bike": "已切換騎車狀態。",
   "survival.event.no_water": "你沒有水可交給對方。",
   "survival.event.shared": "你分了一瓶水。",
   "survival.event.joined": "對方加入了隊伍。",
@@ -187,6 +184,5 @@
   "survival.gear_tip.water": "空白鍵｜喝水，回復口渴度",
   "survival.gear_tip.lamp": "空白鍵｜開關手電筒，開啟時消耗電量",
   "survival.gear_tip.cell": "空白鍵｜更換電池，補充手電筒電量",
-  "survival.gear_tip.bike": "選取自行車後，按空白鍵可在戶外騎車或下車。",
   "survival.death.combat": "你在戰鬥中被感染者擊倒。"
 }

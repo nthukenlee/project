@@ -38,7 +38,20 @@ COLORS = {
     "shadow": (28, 51, 45),
 }
 
-FONT_CANDIDATES = ["Microsoft JhengHei", "Noto Sans CJK TC", "Arial Unicode MS", "Arial"]
+FONT_CANDIDATES = [
+    "Noto Sans CJK TC", "Source Han Sans TC", "Noto Sans CJK SC",
+    "Noto Sans CJK JP", "Source Han Sans", "WenQuanYi Zen Hei",
+    "PingFang TC", "Microsoft JhengHei", "Arial Unicode MS",
+    "DejaVu Sans", "Arial",
+]
+FONT_MONO_CANDIDATES = FONT_CANDIDATES + [
+    "Consolas", "DejaVu Sans Mono", "Liberation Mono",
+]
+FONT_SERIF_CANDIDATES = [
+    "Noto Serif CJK TC", "Source Han Serif TC", "Noto Serif CJK SC",
+    "Source Han Serif", "PingFang TC", "PMingLiU", "MingLiU",
+    "Microsoft JhengHei",
+] + FONT_CANDIDATES
 
 SAVE_VERSION = 4
 LAYOUT_REVISION = "official-roads-2026-v7"

@@ -91,7 +91,8 @@ class GameState:
         s.day = max(1,int(clock.get("day",1)))
         s.time_minutes = max(0,min(1439,float(clock.get("minutes",480))))
         s.play_seconds = max(0,float(d.get("play_seconds",0)))
-        s.inventory_selected = max(0,min(5,int(d.get("inventory_selected",0))))
+        selected = int(d.get("inventory_selected", 0))
+        s.inventory_selected = selected if 0 <= selected < 5 else 0
         for key in ("visited_zones","talked_to","discovered_landmarks","photos","observations"):
             setattr(s,key,set(d.get(key,[])))
         if "main_library" in s.visited_zones: s.visited_zones.add("library")

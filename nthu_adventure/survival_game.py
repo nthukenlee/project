@@ -71,9 +71,9 @@ PASSAGE_LABELS = {
     "room.floor_materials_lab_2", "room.floor_faculty_housing_1", "room.floor_alloy_lab_2",
 }
 QUICK_KEYS = (pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4, pygame.K_5, pygame.K_6, pygame.K_7)
-QUICKBAR_ITEMS = ("food", "water", "knife", "bandage", "bike", "key")
+QUICKBAR_ITEMS = ("food", "water", "knife", "bandage", "key")
 QUICKBAR_LIMIT = 5
-BACKPACK_USABLE = ("food", "water", "bandage", "bike")
+BACKPACK_USABLE = ("food", "water", "bandage")
 PALETTE = ((219,157,111), (106,172,198), (190,139,86), (232,192,105), (150,169,151), (195,201,216), (226,191,172))
 MOTORIZED_GATES = {"engineering_2/side": "eng3_status", "general_2/side": "gen2_lamps"}
 GATES_BY_STATION = {station: gate for gate, station in MOTORIZED_GATES.items()}
@@ -559,7 +559,7 @@ class Game:
         elif scene == "backpack":
             if key in (pygame.K_b, pygame.K_ESCAPE):
                 self.action("backpack_close")
-            elif key in QUICK_KEYS:
+            elif key in QUICK_KEYS[:len(GEAR)]:
                 self.action(f"backpack_slot/{QUICK_KEYS.index(key)}")
             elif key == pygame.K_SPACE:
                 self.use_from_backpack()
@@ -942,7 +942,6 @@ class Game:
         direction, self.running, self.crouching = self.movement_input()
         if self.phone.app:
             direction,self.running,self.crouching=Vector2(),False,False
-        self.crouching = self.crouching and not state.riding
         if self.knife_windup and (GEAR[state.selected] != "knife" or state.cure_carrier == "player"):
             self.knife_windup = None
         if self.knife_windup:
@@ -997,7 +996,7 @@ class Game:
             self.sound("scare")
         traveled = distance(before, state.position)
         self.moving = traveled > .12
-        if self.moving and not state.riding:
+        if self.moving:
             sprint = self.running and not state.exhausted
             quiet = state.elapsed < state.event_progress.get("quiet_until", 0)
             self.footsteps(self.field.run,traveled,sprint,self.crouching,quiet)
@@ -1405,8 +1404,6 @@ class Game:
             key = "mimic"
         if kind == "cache":
             cache = next(cache for cache in self.run_state.caches if cache.id == key)
-            if cache.item == "bike":
-                return self.tr("fixture.unlock_bike")
             return self.tr("fixture.search_" + cache.container)
         if key in ("exit", "side_exit"):
             gate = self.run_state.area + ("/side" if key == "side_exit" else "")
@@ -1482,9 +1479,6 @@ class Game:
             self.encounters.complete(key)
         elif kind == "cache":
             cache = next(cache for cache in state.caches if cache.id == key)
-            if cache.item == "bike" and not state.pack["key"]:
-                self.notify("event.need_key")
-                return
             cache.taken = True
             if key=="road_supply":
                 state.event_progress["road_supply"]="opened"
@@ -2458,7 +2452,7 @@ class Game:
                        for key, sill in self.slots.window_sills.items()}
             player = self.paper_actor(state.position, state.facing, crouching=self.crouching)
             self.world.draw_view(self.canvas, camera, (), player,
-                                 self.moving, tick, state.riding, enemies, humans, clear_view=True, windows=windows,
+                                 self.moving, tick, enemies, humans, clear_view=True, windows=windows,
                                  rain_strength=RAIN_STRENGTH.get(weather, 0)*state.factor("visual"))
             self.world.underfoot=None
             for enemy in enemies:

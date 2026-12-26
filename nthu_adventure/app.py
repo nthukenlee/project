@@ -28,7 +28,7 @@ class Game:
         self.zombies=ZombieEncounter()
         self.adventure=CampusAdventure(self)
         self.scene='title'; self.previous_scene='title'; self.panel_tab='map'
-        self.running=True; self.fullscreen=False; self.player_moving=False; self.riding_bike=False; self.running_fast=False
+        self.running=True; self.fullscreen=False; self.player_moving=False; self.running_fast=False
         self.buttons=[]; self.inventory_rects=[]
         self.notification=''; self.notification_until=0; self.last_autosave=0
         self.dialog_speaker=''; self.dialog_lines=[]
@@ -78,7 +78,6 @@ class Game:
         self.zombies.reset()
         self.adventure.reset_view()
         self.current_interior=None
-        self.riding_bike=False
         self.running_fast=False
         if self.fullscreen!=state.fullscreen: self._set_fullscreen(state.fullscreen)
         self._ensure_walkable()
@@ -148,9 +147,8 @@ class Game:
                 elif key==pygame.K_q: self.scene='adventure_journal' if self.adventure.journal_active else 'notebook'
                 elif key==pygame.K_c: self.scene='guide'
                 elif key==pygame.K_SPACE: self._use_selected_item()
-                elif key==pygame.K_b: self._use_tool('bike')
                 elif key==pygame.K_ESCAPE: self.scene='pause'
-                elif pygame.K_1<=key<=pygame.K_6: self.state.inventory_selected=key-pygame.K_1
+                elif pygame.K_1<=key<=pygame.K_5: self.state.inventory_selected=key-pygame.K_1
             elif self.scene=='interior':
                 if key==pygame.K_ESCAPE: self._leave_special_area()
                 elif key in (pygame.K_e,pygame.K_RETURN): self._interact_interior()
@@ -188,7 +186,6 @@ class Game:
             self.scene='explore'
             self.state.player_x,self.state.player_y=SHELTER.position
             self.zombies.reset()
-            self.riding_bike=False
             self.running_fast=False
             if self.state.zombie_stage==0:
                 self._interact_zombie_story()
@@ -276,13 +273,8 @@ class Game:
         if self.player_moving:
             direction=direction.normalize(); running=self.running_fast
             speed=205 if running and self.state.energy>1 else 134
-            if self.riding_bike: speed=275
             self._move(direction.x*speed*dt,direction.y*speed*dt)
-            if self.riding_bike:
-                if direction.x<0: self.state.facing='left'
-                elif direction.x>0: self.state.facing='right'
-            else:
-                self.state.facing=('left' if direction.x<0 else 'right') if abs(direction.x)>abs(direction.y) else ('up' if direction.y<0 else 'down')
+            self.state.facing=('left' if direction.x<0 else 'right') if abs(direction.x)>abs(direction.y) else ('up' if direction.y<0 else 'down')
             self.state.energy=max(0,self.state.energy-dt*(1 if running else .02))
         else: self.state.energy=min(100,self.state.energy+dt*.4)
         encounter=self.zombies.update(self.state,dt,self.world.collides,enabled=self.adventure.enemies_active)
@@ -290,7 +282,6 @@ class Game:
             self._notify(self.t(encounter))
             self.audio.play('select')
             if encounter=='zombie.rescued':
-                self.riding_bike=False
                 self.player_moving=False
                 self.save_manager.save(self.state,'auto')
         self._record_location()
@@ -331,7 +322,7 @@ class Game:
             self._interact_zombie_story()
             return
         if kind=='building':
-            self.current_interior=item; self.room_position=pygame.Vector2(.5,.80); self.scene='interior'; self.riding_bike=False
+            self.current_interior=item; self.room_position=pygame.Vector2(.5,.80); self.scene='interior'
         elif kind=='landscape':
             self.state.observations.add(('campus:' if item in SCENERY_POINTS else 'lake:')+item['id'])
             self._notify(self.t(item.get('note','lake.note.'+item['id']))); self.audio.play('select')
@@ -369,14 +360,13 @@ class Game:
             self.audio.play('quest'); self._notify(self.t('v5.quest_done'))
 
     def _inventory_items(self):
-        return [('map','v5.tool.map'),('notebook','v5.tool.notes'),('camera','v5.tool.camera'),('water','v5.tool.water'),('snack','v5.tool.meal'),('bike','v5.tool.bike')]
+        return [('map','v5.tool.map'),('notebook','v5.tool.notes'),('camera','v5.tool.camera'),('water','v5.tool.water'),('snack','v5.tool.meal')]
 
     def _use_selected_item(self): self._use_tool(self._inventory_items()[self.state.inventory_selected][0])
 
     def _use_tool(self,tool):
         if tool in ('map','notebook'):
             self.scene='adventure_journal' if tool=='notebook' and self.adventure.journal_active else tool
-        elif tool=='bike': self.riding_bike=not self.riding_bike; self._notify(self.t('v5.bike_on' if self.riding_bike else 'v5.bike_off'))
         elif tool=='camera':
             player=pygame.Vector2(self.state.player_x,self.state.player_y)
             closest=min(BUILDINGS,key=lambda b:player.distance_to(pygame.Rect(b['rect'].pixels()).center))
@@ -489,7 +479,7 @@ class Game:
         camera=self.world.camera_for(self.state.player_x,self.state.player_y)
         enemies=self.zombies.enemies if self.adventure.enemies_active else ()
         tick=pygame.time.get_ticks()
-        self.world.draw_view(self.canvas,camera,NPCS,self.state,self.player_moving,tick,self.riding_bike,enemies)
+        self.world.draw_view(self.canvas,camera,NPCS,self.state,self.player_moving,tick,enemies)
         beacon_visible=self.state.zombie_stage>=3 or self.adventure.lake_danger or self.state.adventure_step in ('xin','complete')
         if beacon_visible and camera.collidepoint(RELAY.position):
             x,y=map(round,RELAY.position-pygame.Vector2(camera.topleft))

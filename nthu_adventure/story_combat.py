@@ -778,14 +778,17 @@ class StoryCombat:
         tick = pygame.time.get_ticks()
         outdoors = self.camera is not None
         self.game.world.characters.player_run=run
-        self.game.world.underfoot=lambda:self.ground_fx(Vector2)
+        self.game.world.underfoot=None
         if outdoors:
             enemies = [replace(enemy, position=enemy.position+self.offset) for enemy in run.enemies if not enemy.concealed]
             player = self.game.paper_actor(run.position+self.offset, self.facing)
             from .weather_art import RAIN_STRENGTH
-            self.game.world.draw_view(self.canvas,self.camera,(),player,run.moving,tick,enemies=enemies,
-                                      rain_strength=RAIN_STRENGTH.get(state.weather,0)*state.factor("visual"))
-            self.game.world.underfoot=None
+            self.game.world.underfoot=lambda:self.ground_fx(Vector2)
+            try:
+                self.game.world.draw_view(self.canvas,self.camera,(),player,run.moving,tick,enemies=enemies,
+                                          rain_strength=RAIN_STRENGTH.get(state.weather,0)*state.factor("visual"))
+            finally:
+                self.game.world.underfoot=None
         else:
             self.game.draw_interior(self.floor, tick, self.battle_closed, lighting=False, combat=self)
         plan=state.boss_plan

@@ -112,6 +112,11 @@ class ContentTests(unittest.TestCase):
                 self.assertFalse(localizer.t('lake.note.'+feature['id']).startswith('['))
 
 class StateTests(unittest.TestCase):
+    def test_removed_bike_inventory_slot_resets_when_loading_save(self):
+        old = GameState().to_dict()
+        old["inventory_selected"] = 5
+        self.assertEqual(GameState.from_dict(old).inventory_selected, 0)
+
     def test_old_inventory_is_removed_without_losing_profile_or_quests(self):
         old=GameState().to_dict()
         old.update(version=1,collected=['memory_01'],resources={'flower':999},crafted=['campus_lantern'],gathered_nodes=['resource_01'],hidden_items=['lake_pearl'],decorations={'ren_hall':[]},area='courtyard',inventory_selected=7)

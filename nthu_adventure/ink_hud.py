@@ -6,7 +6,7 @@ from .constants import ROOT
 from .survival import WEATHER_EFFECTS
 from .outbreak_content import TOOLS
 SKILLS="counter wall brace relay pulse zigzag slam return latch stalk arc frost fire gravity plasma rush".split()
-ITEMS="food water bat key bike knife racket pole cart flag launcher projector confetti mat barricade box timer strap head body feet hands map journal id".split()
+ITEMS="food water bat key knife racket pole cart flag launcher projector confetti mat barricade box timer strap head body feet hands map journal id".split()
 def item(g,k,center,w):
     image(g,{"chalk":7,"bandage":6,"pack":8}.get(k,k),center,w)
 
@@ -27,6 +27,7 @@ def tile(key):
     if key in ITEMS:
         im=atlas('field-kit.png')
         i=ITEMS.index(key)
+        if i>=4:i+=1
         x,y=i%5,i//5
         # Hand-measured gutters on the hand-inked sheet.
         cols=(0,259,497,737,997,1245)

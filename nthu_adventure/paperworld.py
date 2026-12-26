@@ -19,6 +19,7 @@ from .character_art import figure
 from .game_theme import contact_shadow
 from .oblique import FIRST_FLOORS, draw_wall_window, exterior
 from .weather_art import draw_rain_impacts
+from .ui import system_font
 
 ASSETS = ROOT / "assets" / "painted"
 INK = (48, 58, 54)
@@ -43,15 +44,6 @@ class Characters:
         self.sheets={}
         self.player_run=None
         self.zombie_frames = {}
-        bike_sheet=load_image("cyclists_spaced(1).png")
-        frame_width=bike_sheet.get_width()//5
-        frame_height=bike_sheet.get_height()//2
-        self.bike_right=[]; self.bike_left=[]
-        for col in range(5):
-            for row,frames in ((0,self.bike_right),(1,self.bike_left)):
-                cell=bike_sheet.subsurface((col*frame_width,row*frame_height,frame_width,frame_height)).copy()
-                cell=cell.subsurface(cell.get_bounding_rect(min_alpha=80)).copy()
-                frames.append(pygame.transform.smoothscale(cell,(68,74)))
 
     def sprite(self, facing, frame, appearance, *, preview=False, crouching=False):
         key = (facing, frame, preview, crouching, tuple(sorted(appearance.items())))
@@ -249,39 +241,6 @@ class Characters:
         x, y = position
         contact_shadow(target, (x, y-6), (65, 23))
         target.blit(sprite, sprite.get_rect(center=(round(x), round(y-10))))
-
-    def draw_bike(self, target, position, facing, moving, tick, appearance=None):
-        contact_shadow(target, position, (65, 18))
-        if facing in ("up","down") and hasattr(target,"survivor"):
-            x, y = position
-            pygame.draw.ellipse(target, INK, (x-4, y-31, 8, 31), 3)
-            pygame.draw.line(target, (177,180,164), (x-13,y-31), (x+13,y-31), 2)
-            self.player(target,(x,y-9),facing,moving,appearance,tick,.86,False,False)
-            return
-        if appearance is None:
-            frames = self.bike_right if facing == "right" else self.bike_left
-            sprite = frames[tick // 150 % len(frames) if moving else 0]
-            target.blit(sprite, sprite.get_rect(midbottom=position))
-            return
-        x, y = map(round, position)
-        direction = 1 if facing == "right" else -1
-        rear, front = (x-21*direction, y-13), (x+23*direction, y-13)
-        crank, saddle = (x+1*direction, y-12), (x-8*direction, y-31)
-        handle = (x+18*direction, y-35)
-        for wheel in (rear, front):
-            pygame.draw.circle(target, (34, 44, 42), wheel, 12, 3)
-            pygame.draw.circle(target, (115, 130, 121), wheel, 9, 1)
-            angle = tick * .012 if moving else .3
-            for phase in (angle, angle + math.pi / 2):
-                dx, dy = round(math.cos(phase) * 8), round(math.sin(phase) * 8)
-                pygame.draw.aaline(target, (117, 134, 127),
-                                   (wheel[0]-dx, wheel[1]-dy), (wheel[0]+dx, wheel[1]+dy))
-        pygame.draw.lines(target, (146, 106, 69), False, (rear, saddle, crank, rear), 3)
-        pygame.draw.lines(target, (146, 106, 69), False, (crank, handle, front), 3)
-        sprite = self.sprite(facing, tick // 145 % 4 if moving else 0, appearance)
-        rider = pygame.transform.smoothscale(sprite, (sprite.get_width(), 49))
-        target.blit(rider, rider.get_rect(midbottom=(x-2*direction, y-17)))
-        pygame.draw.line(target, (42, 57, 53), handle, (handle[0]+6*direction, handle[1]), 3)
 
     def zombie_sprite(self, variant, facing, frame, windup):
         proportions = {
@@ -658,7 +617,7 @@ class PaperWorld:
             pygame.draw.rect(self.ground,(225+index*5,225+index*5,207+index*5),(px,y-152,12,153))
             pygame.draw.line(self.ground,(175,184,167),(px,y-151),(px,y),1)
             for py in (y-122,y-54): pygame.draw.line(self.ground,(185,191,175),(px,py),(px+12,py),3)
-        font=pygame.font.SysFont('microsoftjhenghei',11)
+        font=system_font(11)
         for index,char in enumerate('國立清華大學'):
             self.ground.blit(font.render(char,True,(75,87,69)),(x-3,y-117+index*13))
         # Open plaza seating, planted edges and the Campus Green flag platform.
@@ -846,7 +805,7 @@ class PaperWorld:
     def camera_for(self,x,y):
         return pygame.Rect(max(0,min(WORLD_WIDTH-INTERNAL_WIDTH,round(x-INTERNAL_WIDTH/2))),max(0,min(WORLD_HEIGHT-INTERNAL_HEIGHT,round(y-INTERNAL_HEIGHT/2))),INTERNAL_WIDTH,INTERNAL_HEIGHT)
 
-    def draw_view(self,target,camera,actors,state,moving,tick,riding_bike=False,enemies=(),survivors=(), *,
+    def draw_view(self,target,camera,actors,state,moving,tick,enemies=(),survivors=(), *,
                   clear_view=False, windows=None, rain_strength=0):
         if hasattr(target,"ground"): target.ground(self.ground,camera)
         else: target.blit(self.ground,(0,0),camera)
@@ -913,15 +872,11 @@ class PaperWorld:
                     x,y=tile_center(value["tile"])
                     appearance={"civilian": sum(map(ord,value["id"])) % 8}
                     facing="down"
-                if kind=="player" and riding_bike:
-                    bike_facing = facing
-                    self.characters.draw_bike(target,(x-camera.x,y-camera.y),bike_facing,moving,tick,appearance)
-                else:
-                    self.characters.draw(target,(x-camera.x,y-camera.y),facing,moving if kind=="player" else value.moving if kind=="survivor" else False,appearance,tick,
-                                         player=kind=="player",running=(kind=="player" and getattr(state, "running", False)
-                                                  or kind=="survivor" and bool(getattr(value, "flee_from", ()))),
-                                         stride=getattr(value, "stride", None) if kind=="survivor" else None,
-                                         crouching=kind=="player" and getattr(state, "crouching", False))
+                self.characters.draw(target,(x-camera.x,y-camera.y),facing,moving if kind=="player" else value.moving if kind=="survivor" else False,appearance,tick,
+                                     player=kind=="player",running=(kind=="player" and getattr(state, "running", False)
+                                              or kind=="survivor" and bool(getattr(value, "flee_from", ()))),
+                                     stride=getattr(value, "stride", None) if kind=="survivor" else None,
+                                     crouching=kind=="player" and getattr(state, "crouching", False))
         # Sparse restrained ripple motion, not floating pickup sparkles.
         for spec,points in self.water_shapes:
             water=pygame.Rect(min(x for x,y in points),min(y for x,y in points),1,1)

@@ -65,7 +65,6 @@
   "survival.gear.water": "Water",
   "survival.gear.lamp": "Flashlight",
   "survival.gear.cell": "Battery",
-  "survival.gear.bike": "Bicycle",
   "survival.room.court": "Central court",
   "survival.room.115": "Classroom 115",
   "survival.room.113": "Exhibition Room 113",
@@ -151,12 +150,10 @@
   "survival.event.full": "You don't need to replenish this yet.",
   "survival.event.empty_battery": "The flashlight is out of power.",
   "survival.event.no_charge": "You need a flashlight with less than 85% charge.",
-  "survival.event.bike_outside": "You can only ride outdoors.",
   "survival.event.used_food": "You ate some food.",
   "survival.event.used_water": "You drank some water.",
   "survival.event.used_lamp": "Flashlight toggled.",
   "survival.event.used_cell": "Battery replaced.",
-  "survival.event.used_bike": "Bicycle toggled.",
   "survival.event.no_water": "You have no water to give them.",
   "survival.event.shared": "You shared a bottle of water.",
   "survival.event.joined": "They joined your group.",
@@ -187,6 +184,5 @@
   "survival.gear_tip.water": "Space · Drink to restore thirst",
   "survival.gear_tip.lamp": "Space · Toggle flashlight. Uses battery power while on.",
   "survival.gear_tip.cell": "Space · Replace the battery to recharge the flashlight",
-  "survival.gear_tip.bike": "Select the bicycle, then press Space to get on or off outdoors.",
   "survival.death.combat": "The infected overwhelmed you during the fight."
 }

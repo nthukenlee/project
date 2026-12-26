@@ -198,7 +198,7 @@ class FieldCombat(StoryCombat):
 
     def attack(self,mouse,button,tap=True):
         r=self.run
-        if self.page or r.status!="battle" or r.state.riding:return
+        if self.page or r.status!="battle":return
         if r.state.cure_carrier=="player":
             if tap:self.game.notify("event.drop_cure_first")
             return
@@ -245,7 +245,6 @@ class FieldCombat(StoryCombat):
                 return False
             r.collect(r.pickup)
             return True
-        if s.riding:return False
         nums=(pg.K_q,pg.K_e,pg.K_c)
         if key in nums:
             if nums.index(key)>=len(r.skill_order):return True

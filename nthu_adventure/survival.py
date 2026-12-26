@@ -34,7 +34,8 @@ PATIENT_ZERO_CHANCE = 4
 STORY_ROOMS = ("education", "main_library", "xin_hall")
 LOCATIONS = tuple(ROOM_EVENTS)
 CAMPUS_BUILDINGS = {b["id"]: b for b in BUILDINGS}
-GEAR = ("food", "water", "key", "bike", "knife", "bandage")
+GEAR = ("food", "water", "key", "knife", "bandage")
+LEGACY_GEAR = ("food", "water", "key", "bike", "knife", "bandage")
 PREVIOUS_GEAR = ("food", "water", "bat", "key", "bike", "knife", "bandage")
 WEAPON_STATS = {"knife": (47, 11, 1)}
 CROUCH_SPEED = 77
@@ -201,7 +202,6 @@ class Run:
     pack: dict = field(default_factory=lambda: dict.fromkeys(GEAR, 0))
     hunger: float = 100
     thirst: float = 100
-    riding: bool = False
     stamina: float = 100
     exhausted: bool = False
     injury_until: float = 0
@@ -497,7 +497,7 @@ class Run:
         self.drain_needs(seconds)
 
     def add_gear(self, item):
-        if item in ("key", "bike", "knife"):
+        if item in ("key", "knife"):
             self.pack[item] = 1
         else:
             self.pack[item] += 1
@@ -508,6 +508,7 @@ class Run:
         payload.pop("battery", None)
         payload.pop("bat_uses", None)
         payload.pop("lamp_on", None)
+        payload.pop("riding", None)
         old_exit_prepared = payload.pop("evacuation_report", False)
         legacy_exit = "exit_prepared" not in payload
         payload.setdefault("exit_prepared", old_exit_prepared)
@@ -520,7 +521,7 @@ class Run:
             slot = payload.get("selected", 0)
             selected = OLD_GEAR[slot] if 0 <= slot < len(OLD_GEAR) else "food"
         else:
-            saved_gear = PREVIOUS_GEAR if "bat" in payload["pack"] else GEAR
+            saved_gear = PREVIOUS_GEAR if "bat" in payload["pack"] else LEGACY_GEAR
             slot = payload.get("selected", 0)
             selected = saved_gear[slot] if 0 <= slot < len(saved_gear) else "food"
         payload["selected"] = GEAR.index(selected) if selected in GEAR else 0
@@ -540,7 +541,9 @@ class Run:
         state.caches = [
             Cache(**{**value, "item": "" if value["item"] in ("lamp", "cell", "bat") else value["item"]})
             for value in state.caches
-            if not (value["item"] == "bat" and value.get("container", "cabinet") == "ground")
+            if value["item"] != "bike"
+            and value["id"] != "access/bike"
+            and not (value["item"] == "bat" and value.get("container", "cabinet") == "ground")
         ]
         state.projectiles = [Projectile(**value) for value in state.projectiles]
         state.encounters = {key: Encounter(**value) for key, value in state.encounters.items()}
@@ -940,7 +943,7 @@ class CampusSlots:
         rng.shuffle(rooms)
         staples = ["water", "food"] * math.ceil(len(rooms) / 2)
         rng.shuffle(staples)
-        extras = ["water"] * 10 + ["food"] * 10 + ["bike"]
+        extras = ["water"] * 10 + ["food"] * 10
         rng.shuffle(extras)
         caches = []
         for key in [*starts, *rooms]:
@@ -1088,10 +1091,6 @@ class CampusSlots:
             area = rng.choice(self.start_rooms)
             point, container = self.containers[area][0]
             run.caches.append(Cache("access/key", area, point, "key", container=container))
-        if not run.pack["bike"] and not any(c.item == "bike" and not c.taken for c in run.caches):
-            area = rng.choice(self.start_rooms)
-            point, _ = self.containers[area][0]
-            run.caches.append(Cache("access/bike", area, point, "bike", container="bike"))
         carriers = [actor for key, actor in run.actors.items()
                     if key.startswith("enemy_") and actor.status in ("dormant", "hostile")]
         for actor in rng.sample(carriers, min(3, len(carriers))):
@@ -1172,10 +1171,6 @@ def use_gear(run, item, collides, *, heavy=False, heading=None):
         run.pack[item] -= 1
     elif item == "key":
         return "key_ready"
-    elif item == "bike":
-        if run.area != "campus":
-            return "bike_outside"
-        run.riding = not run.riding
     elif item == "bandage":
         if run.injury_until <= run.elapsed:
             return "no_injury"
@@ -1256,7 +1251,7 @@ def follow_companion(run, actor, index, dt, collides):
     if not direct:
         target = next((point for point in reversed(run.trail)
                        if distance(actor.position, point) > 17 and visible(actor.position, point, collides)), actor.position)
-    speed = (276 if run.riding else 203) + min(75, gap * .30)
+    speed = 203 + min(75, gap * .30)
     if actor.status == "bitten" or actor.injury_until > run.elapsed:
         speed *= .80
     if run.cure_carrier != "player" and run.actors.get(run.cure_carrier) is actor:
@@ -1385,7 +1380,6 @@ def change_area(run, area, point, collides):
         regroup_companion(companion, point, i, collides, run.facing)
     run.area, run.position = area, tuple(point)
     run.trail.clear()
-    run.riding = False
 
 
 def cross_door(run, area, source, destination, source_clear, destination_clear, door):
@@ -1494,8 +1488,7 @@ def simulate(run, dt, direction, sprinting, collides, *, crouching=False, battle
         run.exhausted = True
     elif run.stamina >= 27:
         run.exhausted = False
-    crouching = crouching and not run.riding
-    sprinting = sprinting and not crouching and not run.riding and not run.exhausted
+    sprinting = sprinting and not crouching and not run.exhausted
     if sprinting and direction:
         run.stamina = max(0, run.stamina - dt * 17 * weather.sprint_cost)
     elif not battle or battle.dodge_wait <= .85:
@@ -1509,7 +1502,7 @@ def simulate(run, dt, direction, sprinting, collides, *, crouching=False, battle
     footstep = 0
     if direction:
         run.facing = facing(direction)
-        speed = 268 if run.riding else CROUCH_SPEED if crouching else 192 if sprinting else 132
+        speed = CROUCH_SPEED if crouching else 192 if sprinting else 132
         speed *= run.movement_factor * weather.movement * (1.45 if battle and battle.rush>0 else 1)
         if run.elapsed < run.injury_until:
             speed *= .8
@@ -1520,8 +1513,8 @@ def simulate(run, dt, direction, sprinting, collides, *, crouching=False, battle
         previous = run.position
         run.position = tuple(move(run.position, direction.normalize() * speed * dt, collides))
         if distance(previous, run.position) > .1:
-            footstep = 95 if run.riding else 7 if crouching else 65 if sprinting else 30
-            if not run.riding and run.elapsed < run.event_progress.get("quiet_until", 0):
+            footstep = 7 if crouching else 65 if sprinting else 30
+            if run.elapsed < run.event_progress.get("quiet_until", 0):
                 footstep *= .5
     if not run.trail or distance(run.trail[-1], run.position) > 20:
         run.trail.append(run.position)
