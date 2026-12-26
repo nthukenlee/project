@@ -152,3 +152,67 @@ class PhoneStory(unittest.TestCase):
         g.finish_intro()
         g.finish_cure_ending(EVACUATION_ENDING)
         self.assertFalse(g.reel.active)
+
+    def test_pending_call_survives_reload_once(self):
+        game = self.g
+        phone = game.phone
+        run = game.run_state
+        run.start_outbreak()
+        run.elapsed += 25
+        phone.data["mode"] = 2
+        phone.tick(.01)
+        phone.tick(4.)
+        self.assertEqual(phone.call, "family")
+        self.assertEqual(phone.data["call_remaining"], 7.)
+        alarm = run.alarm
+        game.action("title")
+        game.resume_run = game.store.load()
+        game.resume()
+        self.assertEqual(phone.call, "family")
+        self.assertEqual(phone.data["call_remaining"], 7.)
+        self.assertEqual(phone.data["rings"], 1)
+        self.assertEqual(game.run_state.alarm, alarm)
+        phone.tick(8.)
+        self.assertEqual(phone.call, "")
+        self.assertEqual(phone.data["missed"], 1)
+        game.action("title")
+        game.resume_run = game.store.load()
+        game.resume()
+        phone.tick(8.)
+        self.assertEqual(phone.data["missed"], 1)
+
+    def test_answer_resumed_call_clears_timer(self):
+        game = self.g
+        phone = game.phone
+        game.run_state.start_outbreak()
+        game.run_state.elapsed += 25
+        phone.tick(.01)
+        game.action("title")
+        game.resume_run = game.store.load()
+        game.resume()
+        phone.act("answer")
+        phone.tick(12.)
+        self.assertFalse(phone.call)
+        self.assertEqual(phone.data["missed"], 0)
+        self.assertTrue(phone.data["answered"])
+
+    def test_full_battery_does_not_use_time(self):
+        game = self.g
+        phone = game.phone
+        run = game.run_state
+        run.area = "education"
+        run.position = game.rooms[run.area].entry
+        phone.data.update(cable=True, power=100.)
+        phone.open("settings")
+        phone.age = 1.
+        game.draw((-1,-1))
+        self.assertNotIn("plug", [action for _, action in phone.hit])
+        before = (run.elapsed, run.hunger, run.thirst)
+        phone.act("plug")
+        self.assertEqual((run.elapsed, run.hunger, run.thirst), before)
+        phone.data["power"] = 76.
+        game.draw((-1,-1))
+        outlet = next(rect for rect, action in phone.hit if action == "plug")
+        game.click(outlet.center, 1)
+        self.assertEqual(phone.data["power"], 100.)
+        self.assertEqual(run.elapsed, before[0] + 9.)

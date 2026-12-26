@@ -462,13 +462,20 @@ class Game:
                     self.sound("select")
                 return
         if state.outbreak and not state.infection_until:
-            if SIZE.collidepoint(mouse) and not any(rect.collidepoint(mouse) for rect in self.attack_blockers):
+            if self.attack_pointer_clear(mouse):
                 self.field.attack(mouse,button)
             return
         if (GEAR[state.selected] != "knife" or not SIZE.collidepoint(mouse)
                 or any(rect.collidepoint(mouse) for rect in self.attack_blockers)):
             return
         self.use(state.selected, heavy=button == 3, aim=self.attack_facing(state.facing))
+
+    def attack_pointer_clear(self, mouse):
+        return (
+            SIZE.collidepoint(mouse)
+            and not any(rect.collidepoint(mouse) for rect in self.attack_blockers)
+            and not any(rect.collidepoint(mouse) for rect, _, _ in self.buttons)
+        )
 
     def attack_facing(self, last):
         movement = self.movement_input()[0]
@@ -2550,7 +2557,6 @@ class Game:
             label = self.label(*current[:2])
             width = min(650, self.fonts.get(18, True).size(label)[0]+68)
             left = 640-width//2
-            self.attack_blockers.append(pygame.Rect(left, 568, width, 42))
             self.panel((left, 568, width, 42), INK, LINE)
             self.interface.keycap(self.canvas, "F", (left+9,576,26,26), selected=True)
             self.fit_words(label, (left+49,589), 18, width-60, PAPER, True, "midleft")
@@ -3166,7 +3172,6 @@ class Game:
     def hud_notice(self, text, y, color):
         lines = self.fonts.wrapped(text, 16, 526)
         height = max(40, 20*len(lines)+15)
-        self.attack_blockers.append(pygame.Rect(354, y, 572, height))
         self.panel((354, y, 572, height), INK)
         pygame.draw.rect(self.canvas,color,(355,y+8,2,height-16))
         for i,line in enumerate(lines):

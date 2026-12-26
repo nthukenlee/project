@@ -524,7 +524,7 @@
   "survival.ui.stagger_status": "Staggered · {seconds}s",
   "survival.ui.infection_status": "Turning · {seconds}s",
   "survival.ui.exhausted_status": "Exhausted · Cannot sprint yet",
-  "survival.ui.carrying_cure": "Carrying antidote · Slower movement",
+  "survival.ui.carrying_cure": "Carrying case · Press G to free your hands",
   "survival.window.closed": "Closed window",
   "survival.window.open": "Open window",
   "survival.window.broken": "Broken window",

@@ -524,7 +524,7 @@
   "survival.ui.stagger_status": "踉蹌 · {seconds} 秒",
   "survival.ui.infection_status": "感染發作 · {seconds} 秒",
   "survival.ui.exhausted_status": "體力耗盡 · 暫時無法衝刺",
-  "survival.ui.carrying_cure": "搬運解藥 · 移速下降",
+  "survival.ui.carrying_cure": "搬運藥箱 · 按 G 放下再攻擊",
   "survival.window.closed": "關著的窗",
   "survival.window.open": "開著的窗",
   "survival.window.broken": "破窗",

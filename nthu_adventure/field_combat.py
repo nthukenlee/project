@@ -74,6 +74,9 @@ class FieldBattle(CampusBattle):
         self.sources=proxies
         self.enemies=list(proxies.values())
         self.case_carried=s.cure_carrier=="player"
+        if self.case_carried:
+            self.swing.clear()
+            self.queued=None
 
     def commit(self):
         s=self.state
@@ -197,7 +200,7 @@ class FieldCombat(StoryCombat):
         r=self.run
         if self.page or r.status!="battle" or r.state.riding:return
         if r.state.cure_carrier=="player":
-            self.game.notify("event.drop_cure_first")
+            if tap:self.game.notify("event.drop_cure_first")
             return
         if tap:r.sync(self.game)
         if self.directed(heavy=button==3,tap=tap):
@@ -275,7 +278,7 @@ class FieldCombat(StoryCombat):
         if g.director.follow():return
         if g.desktop and not g.phone.app and any(g.desktop.buttons):
             mouse=g.mouse()
-            if g.canvas.get_rect().collidepoint(mouse) and not any(rect.collidepoint(mouse) for rect in g.attack_blockers) and not any(rect.collidepoint(mouse) for rect,_,_ in g.buttons):
+            if g.attack_pointer_clear(mouse):
                 self.attack(mouse,3 if g.desktop.buttons[2] else 1,tap=False)
         update_pressure(g,dt)
         r.step(dt,(0,0),r.position+g.attack_vector(s.facing)*225)

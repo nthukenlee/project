@@ -1,5 +1,6 @@
-"""Diegetic phone. Only the simulated campus and the player's run are accessed."""
+"""In-game phone and local display preferences."""
 import base64
+import binascii
 import io
 import math
 from pygame import Vector2
@@ -8,6 +9,7 @@ from . import last_night as story
 from .expedition import START_MINUTE, MINUTE_SECONDS
 from .survival import nearby_targets, distance
 from .survival_ui import campus_atlas
+from .paperworld import NDX5_LOOK
 
 LIGHT=(242,242,231)
 FAINT=(164,186,184)
@@ -16,6 +18,8 @@ TEAL=(125,219,194)
 RED=(255,138,115)
 DARK=(16,29,35)
 CELL=(31,49,55)
+PHONE_SCREEN = (370, 636)
+PREFERENCES_FILE = "phone-preferences"
 APPS={
     "chat":("訊息","Messages"), "calls":("電話","Calls"), "map":("校園地圖","Campus"),
     "notes":("備忘錄","Notes"), "photos":("相簿","Album"), "forum":("清夜","Night feed"),
@@ -59,7 +63,10 @@ def place(g,key):
 class Phone:
     def __init__(self,g):
         self.g=g
+        self.preferences = g.store.read(PREFERENCES_FILE, dict) or {}
+        self.custom_background = self.load_background()
         self.wall=None
+        self.wallpaper_preview = None
         self.atlas=None
         self.reset()
 
@@ -67,8 +74,8 @@ class Phone:
         self.app=""
         self.scan_at=0
         self.parent=""
-        self.age=self.notice_time=self.buzz=self.flash=self.timer=0.
-        self.notice=self.call=self.status=""
+        self.age=self.notice_time=self.buzz=self.flash=0.
+        self.notice=self.status=""
         self.page=self.limit=0
         self.photo_cache={}
         self.take=False
@@ -77,6 +84,9 @@ class Phone:
         self.audio_time=-1.
         self.recording="wake"
         self.wall=None
+        if self.call and self.notifications_enabled and not self.state.ending and self.data["power"]:
+            self.notice = "ring"
+            self.notice_time = min(4., self.data["call_remaining"])
 
     @property
     def state(self):return self.g.run_state
@@ -89,6 +99,12 @@ class Phone:
                 ["class","class","15:09"],["family","dinner","16:45"],["ndx","awake","17:34"]],
                 queue=[],flags=[],missed=0,photos=[],banks=0,cable=False,loot=[],crack=False)
         return progress["phone"]
+
+    @property
+    def call(self):
+        if self.state and self.state.event_progress.get("phone", {}).get("call_remaining", 0) > 0:
+            return "family"
+        return ""
 
     @property
     def signal(self):
@@ -109,9 +125,18 @@ class Phone:
         flags.append(key)
         return True
 
+    @property
+    def notifications_enabled(self):
+        return self.preferences.get("notifications", True)
+
+    def save_preferences(self, **changes):
+        updated = {**self.preferences, **changes}
+        self.g.store.write(PREFERENCES_FILE, updated)
+        self.preferences = updated
+
     def ping(self,key,ring=False):
         g,s,p=self.g,self.state,self.data
-        if p["power"]<=0 or s.ending:return
+        if not self.notifications_enabled or p["power"]<=0 or s.ending:return
         self.notice,self.notice_time=key,4.
         if p["mode"]==1:self.buzz=.4
         if p["mode"]==2:
@@ -146,7 +171,7 @@ class Phone:
             # The final exchange is read on the phone that left in the van.
             p["owner"]="NDX5"
         p["endtime"]="07:16" if choice=="both" else self.state.clock
-        self.call=""
+        p.pop("call_remaining", None)
         self.send("ndx",choice,True)
         p["logs"][-1][2]=p["endtime"]
 
@@ -189,17 +214,18 @@ class Phone:
                     p["delayed"]=[s.elapsed+24,k]
             if p.get("delayed") and s.elapsed>=p["delayed"][0]:self.send("class","scheduled")
             if self.call:
-                self.timer-=dt
-                if self.timer<=0:
-                    self.call=""
-                    p["missed"]+=1
+                remaining = p["call_remaining"] - dt
+                if remaining > 0:
+                    p["call_remaining"] = remaining
+                else:
+                    p.pop("call_remaining")
+                    p["missed"] += 1
                     self.ping("miss")
             n=p.get("rings",0)
             if n<15 and s.elapsed-s.outbreak_at>22+n*78 and self.signal and p["power"] and not self.call:
                 p["rings"]=n+1
                 p["last_call"]=s.clock
-                self.call="family"
-                self.timer=11
+                p["call_remaining"] = 11.
                 self.ping("ring",True)
         if s.minute>=1440:self.send("safe","exam",True)
         # Searchable containers yield the two parts of a portable charger.
@@ -257,8 +283,11 @@ class Phone:
         if key==pg.K_TAB:self.close()
         elif key in (pg.K_ESCAPE,pg.K_BACKSPACE):
             if self.app in ("lock","home","power"):self.close()
-            else:self.open("chat" if self.app in CONTACTS else "home")
-        elif key in (pg.K_f,pg.K_RETURN,pg.K_SPACE) and self.app=="lock":self.open("calls" if self.call else "home")
+            else:
+                parent = "chat" if self.app in CONTACTS else "settings" if self.app == "wallpaper" else "home"
+                self.open(parent)
+        elif key in (pg.K_f,pg.K_RETURN,pg.K_SPACE) and self.app=="lock":
+            self.open("calls" if self.notifications_enabled and self.call else "home")
         elif key==pg.K_m:self.open("map")
         elif key==pg.K_j:self.open("notes")
         elif key in (pg.K_RIGHT,pg.K_PAGEDOWN):self.page=min(self.limit,self.page+1)
@@ -285,7 +314,7 @@ class Phone:
             self.send(who,{"sent":"pin","ask":"hide","reply":"read"}[op])
             self.open(who)
         elif op=="answer":
-            self.call=""
+            p.pop("call_remaining", None)
             self.notice_time=0.
             p["answered"]=True
             self.status=t("「聽得到嗎？我跟爸爸在一起。別走車道，救護車還在進出。」","“Can you hear me? I'm with Dad. Stay off the road. Ambulances are coming in.”")
@@ -319,14 +348,32 @@ class Phone:
             self.recording="wake" if self.recording=="memo" else "memo"
         elif op=="photo":self.take=True
         elif op in ("save","torch"):p[op]=not p.get(op)
+        elif op=="notifications":
+            self.save_preferences(notifications=not self.notifications_enabled)
+            self.notice = ""
+            self.notice_time = self.buzz = 0.
         elif op=="mode":p["mode"]=(p["mode"]+1)%3
+        elif op=="wallpaper_import":
+            self.import_background()
+        elif op=="wallpaper_album" and self.page < len(p["photos"]):
+            try:
+                encoded = base64.b64decode(p["photos"][self.page][2], validate=True)
+                self.set_background(io.BytesIO(encoded))
+            except (OSError, ValueError, pg.error):
+                self.background_error()
+        elif op=="wallpaper_default":
+            self.save_preferences(wallpaper=None)
+            self.custom_background = None
+            self.status = ""
         elif op=="brightness":p["brightness"]=p["brightness"]%3+1
         elif op=="bank" and p["banks"] and p["power"]<100:
             p["banks"]-=1
             p["power"]=min(100.,p["power"]+55)
             self.open("settings")
         elif op=="plug":
-            if not p["cable"]:self.status=t("翻找物資取得充電線。","Search containers for a cable.")
+            if p["power"] >= 100:
+                self.status = t("電量已滿。", "Battery is already full.")
+            elif not p["cable"]:self.status=t("翻找物資取得充電線。","Search containers for a cable.")
             elif not self.powered():self.status=t("需要有電的室內插座。","Find a powered room.")
             elif not self.near_plug():self.status=t("靠近入口或設備站再充電。","Move near the entrance or station.")
             else:
@@ -384,6 +431,72 @@ class Phone:
         self.status=self.g.field.t("已儲存到相簿","Saved to album")
 
 
+    def load_background(self):
+        raw = self.preferences.get("wallpaper")
+        if not isinstance(raw, str):
+            return None
+        try:
+            return pg.image.load(io.BytesIO(base64.b64decode(raw, validate=True)), "wallpaper.jpg")
+        except (binascii.Error, pg.error, OSError, ValueError):
+            return None
+
+    def set_background(self, source):
+        from PIL import Image, ImageOps
+
+        with Image.open(source) as original:
+            if original.width * original.height > 40_000_000:
+                raise ValueError("Wallpaper image exceeds 40 megapixels")
+            photo = ImageOps.exif_transpose(original).convert("RGB")
+            fitted = ImageOps.fit(photo, PHONE_SCREEN, Image.Resampling.LANCZOS)
+        buffer = io.BytesIO()
+        fitted.save(buffer, "JPEG", quality=91)
+        encoded = buffer.getvalue()
+        surface = pg.image.load(io.BytesIO(encoded), "wallpaper.jpg")
+        self.save_preferences(wallpaper=base64.b64encode(encoded).decode("ascii"))
+        self.custom_background = surface
+        self.open("wallpaper")
+
+    def background_error(self):
+        self.status = self.g.field.t(
+            "無法載入照片。請選擇 4000 萬像素以內的 JPG、PNG 或 WebP。",
+            "Couldn't load the photo. Select a JPG, PNG or WebP under 40 megapixels.",
+        )
+
+    def import_background(self):
+        try:
+            import tkinter as tk
+            from tkinter import filedialog
+        except ImportError:
+            self.status = self.g.field.t("請從遊戲相簿選照片。", "Choose a photo from the in-game album.")
+            return
+
+        picker = None
+        try:
+            picker = tk.Tk()
+            picker.withdraw()
+            picker.attributes("-topmost", True)
+            filename = filedialog.askopenfilename(
+                parent=picker,
+                title=self.g.field.t("選擇手機桌布", "Choose phone wallpaper"),
+                filetypes=[
+                    (self.g.field.t("照片", "Photos"), ("*.jpg", "*.jpeg", "*.png", "*.webp")),
+                ],
+            )
+        except tk.TclError:
+            self.status = self.g.field.t("無法開啟選檔視窗，請從遊戲相簿選照片。", "Photo picker unavailable. Choose a photo from the album.")
+            return
+        finally:
+            if picker is not None:
+                picker.destroy()
+
+        if filename:
+            from PIL import Image
+
+            try:
+                self.set_background(filename)
+            except (OSError, ValueError, Image.DecompressionBombError, pg.error):
+                self.background_error()
+
     def wallpaper(self):
         if self.wall is None:
             g=self.g
@@ -412,11 +525,12 @@ class Phone:
     def label(self,msg,x,y,size=16,col=LIGHT,w=325,center=False,bold=False):
         self.g.fit_words(msg,(self.x+x,self.y+y),size,w,col,bold,"center" if center else "midleft")
 
-    def button(self,op,msg,x,y,w=326,h=42,c=CELL,ink=LIGHT):
-        box=self.rect(x,y,w,h,c,12)
-        if box.collidepoint(self.mouse):self.rect(x,y,w,h,(255,255,255,23),12)
-        self.hit.append((box,op))
-        self.label(msg,x+w//2,y+h//2,16,ink,w-14,True,True)
+    def button(self,op,msg,x,y,w=326,h=42,c=CELL,ink=LIGHT,*,enabled=True):
+        box=self.rect(x,y,w,h,c if enabled else (23,39,43),12)
+        if enabled:
+            if box.collidepoint(self.mouse):self.rect(x,y,w,h,(255,255,255,23),12)
+            self.hit.append((box,op))
+        self.label(msg,x+w//2,y+h//2,16,ink if enabled else FAINT,w-14,True,True)
 
     def body(self,msg,x,y,width=310,size=16,col=LIGHT):
         return self.g.lines(msg,(self.x+x,self.y+y),size,width,col)-self.y
@@ -435,7 +549,7 @@ class Phone:
         old=chars.player_run
         chars.player_run=None
         chars.draw(g.canvas,(self.x+185-22*scale,self.y+y),"right",False,g.profile.appearance,0,scale,player=True)
-        chars.draw(g.canvas,(self.x+185+22*scale,self.y+y),"left",False,{"civilian":7,"shirt":1,"gender":1},0,scale)
+        chars.draw(g.canvas,(self.x+185+22*scale,self.y+y),"left",False,NDX5_LOOK,0,scale)
         chars.player_run=old
 
     def icon(self,i,x,y):
@@ -486,7 +600,7 @@ class Phone:
         self.hit.clear()
         now=pg.time.get_ticks()*.001
         if not self.app:
-            if self.notice_time>0 and not s.ending and p["power"]:
+            if self.notifications_enabled and self.notice_time>0 and not s.ending and p["power"]:
                 x=round(640+math.sin(now*90)*4*(self.buzz>0))
                 g.panel((x-211,112,422,56),DARK)
                 g.fit_words("Tab    "+t(*MSG[self.notice]).splitlines()[0],(x,140),17,392,LIGHT,True,"center")
@@ -505,10 +619,13 @@ class Phone:
         self.limit=0
         app=self.app
         if app in ("lock","home"):
-            g.canvas.blit(self.wallpaper(),(self.x,self.y))
-            self.rect(0,0,370,636,(9,27,34,115 if app=="lock" else 188))
-            self.photo_pair(416 if app=="lock" else 277,2.7 if app=="lock" else 1.9)
-            self.rect(0,0,370,147,(7,21,26,94))
+            background = self.custom_background or self.wallpaper()
+            g.canvas.blit(background, (self.x, self.y))
+            contrast = 65 if self.custom_background else 115 if app == "lock" else 188
+            self.rect(0, 0, *PHONE_SCREEN, (9, 27, 34, contrast))
+            if self.custom_background is None:
+                self.photo_pair(416 if app=="lock" else 277,2.7 if app=="lock" else 1.9)
+            self.rect(0,0,370,181 if app=="lock" else 147,(7,21,26,105))
         self.label(p.get("endtime",s.clock),24,24,15,LIGHT,90,bold=True)
         self.rect(143,11,84,22,(5,10,13),11)
         for i in range(4):
@@ -517,13 +634,21 @@ class Phone:
         if app=="lock":
             self.label(p.get("endtime",s.clock),185,109,60,LIGHT,330,True,True)
             self.label(t("期末考週   ·   清華大學","Finals week   ·   NTHU"),185,162,17,LIGHT,320,True)
-            self.rect(19,444,332,97,(12,28,34,226),17)
-            self.label("NDX5" if not self.call else t(*MSG["ring"]),36,467,17,AMBER,bold=True)
-            self.label(t(*MSG[next((k for w,k,_ in reversed(p["logs"]) if w=="ndx"),"awake")]).splitlines()[0],36,507,16,LIGHT,298)
-            self.button("calls" if self.call else "home",t("解鎖   F","Unlock   F"),70,556,230,41,(41,78,79))
+            if self.notifications_enabled:
+                self.rect(19,444,332,97,(12,28,34,226),17)
+                self.label("NDX5" if not self.call else t(*MSG["ring"]),36,467,17,AMBER,bold=True)
+                if self.call:
+                    preview = t("解鎖後可接聽", "Unlock to answer")
+                else:
+                    latest = next((k for who,k,_ in reversed(p["logs"]) if who=="ndx"), "awake")
+                    preview = t(*MSG[latest]).splitlines()[0]
+                self.label(preview,36,507,16,LIGHT,298)
+            target = "calls" if self.notifications_enabled and self.call else "home"
+            self.button(target,t("解鎖   F","Unlock   F"),70,556,230,41,(41,78,79))
         elif app=="home":
             self.label("NDX5" if p.get("owner") else g.profile.name or g.tr("ui.default_name"),26,76,26,LIGHT,295,bold=True)
-            self.label(t("成功湖   /   上個星期六","Lake Success   /   Last Saturday"),27,110,15,FAINT)
+            if self.custom_background is None:
+                self.label(t("成功湖   /   上個星期六","Lake Success   /   Last Saturday"),27,110,15,FAINT)
             self.rect(12,295,346,288,(9,21,26,196),24)
             for i,(k,n) in enumerate(APPS.items()):
                 x,y=76+i%3*109,335+i//3*91
@@ -531,11 +656,13 @@ class Phone:
                 self.icon(i,x,y)
                 self.label(t(*n),x,y+40,15,LIGHT,105,True)
                 self.hit.append((pg.Rect(self.x+x-51,self.y+y-30,102,85),k))
-                if (i==0 and any(a[1] not in p["seen"] for a in p["logs"])) or (i==1 and self.call):
+                has_alert = (i==0 and any(a[1] not in p["seen"] for a in p["logs"])) or (i==1 and self.call)
+                if self.notifications_enabled and has_alert:
                     pg.draw.circle(g.canvas,RED,(self.x+x+22,self.y+y-22),6)
         else:
             self.button("back","‹",19,54,40,39)
-            title=APPS.get(app,CONTACTS.get(app,("電量耗盡","Battery empty")))
+            additional = {"wallpaper": ("桌布", "Wallpaper"), "power": ("電量耗盡", "Battery empty")}
+            title = APPS.get(app) or CONTACTS.get(app) or additional.get(app, additional["power"])
             if app=="ndx" and p.get("owner"):title=[g.profile.name or g.tr("ui.default_name")]*2
             self.label(t(*title),76,73,23,LIGHT,268,bold=True)
             self.page_content(t,p,s)
@@ -666,7 +793,9 @@ class Phone:
             if not s.ending:
                 self.button("photo",t("拍攝現場","Take photo"),22,402,157)
                 self.button("torch",t("閃光燈","Flash")+(" ON" if p.get("torch") else " OFF"),191,402,157)
-                self.label(t("保留最近六張。閃光會引來感染者。","Last 6 photos. Flash attracts infected."),23,469,14,FAINT)
+                if self.page < n:
+                    self.button("wallpaper_album", t("設為桌布", "Set as wallpaper"), 22, 452)
+                self.label(t("保留最近六張。閃光會引來感染者。","Last 6 photos. Flash attracts infected."),23,518,14,FAINT)
         elif app=="forum":
             feed=[("15:17",t("二餐今天的雞腿也太小","That was one tiny chicken leg.")),("16:48",t("為什麼學校突然一堆救護車？","What's with all the ambulances?"))]
             if s.outbreak and self.signal:p["feed"]=max(p.get("feed",0),1+int(s.elapsed-s.outbreak_at>60)+int(s.elapsed-s.outbreak_at>165)+int(s.elapsed-s.outbreak_at>270))
@@ -692,16 +821,38 @@ class Phone:
                 self.rect(25,135+i*94,3,57,TEAL)
                 self.label(at,43,145+i*94,16,FAINT)
                 self.label(info,43,174+i*94,19,LIGHT)
+        elif app=="wallpaper":
+            preview = pg.Rect(self.x+116, self.y+106, 138, 237)
+            background = self.custom_background or self.wallpaper()
+            if self.wallpaper_preview is None or self.wallpaper_preview[0] is not background:
+                self.wallpaper_preview = (background, pg.transform.smoothscale(background, preview.size))
+            g.canvas.blit(self.wallpaper_preview[1], preview)
+            if self.custom_background is None:
+                self.photo_pair(284, .85)
+            pg.draw.rect(g.canvas, FAINT, preview, 1)
+            self.button("wallpaper_import", t("從電腦選照片", "Choose photo from computer"), 22, 365)
+            self.button("photos", t("從遊戲相簿選照片", "Open in-game album"), 22, 418)
+            if self.custom_background is not None:
+                self.button("wallpaper_default", t("還原 NDX5 合照", "Restore NDX5 wallpaper"), 22, 539)
         elif app in ("settings","power"):
             if s.ending:
                 self.body(t("已封存。可查看這一局的紀錄。","Archived. You can browse this run."),24,130)
                 return
             if app=="settings":
-                self.button("mode",t("通知　","Alerts   ")+t(*[("靜音","Silent"),("震動","Vibrate"),("鈴聲","Ring")][p["mode"]]),22,113)
-                self.button("brightness",t("亮度　","Brightness   ")+str(p["brightness"])+"/3",22,164)
-                self.button("save",t("省電模式","Power saving")+(" ON" if p["save"] else " OFF"),22,215)
-                self.label(t("鈴聲可能引來附近的感染者","Audible alerts can attract infected"),24,282,14,AMBER)
+                enabled = self.notifications_enabled
+                self.button("notifications", t("通知　","Notifications   ")+(t("開啟","On") if enabled else t("關閉","Off")),22,108)
+                if enabled:
+                    mode = t(*[("靜音","Silent"),("震動","Vibrate"),("鈴聲","Ring")][p["mode"]])
+                    self.button("mode",t("提示方式　","Alert style   ")+mode,22,157)
+                    self.label(t("鈴聲可能引來附近的感染者","Audible alerts can attract infected"),24,215,14,AMBER)
+                else:
+                    self.label(t("訊息與通話仍會留在手機裡","Messages and calls still appear in their apps"),24,180,14,FAINT)
+                self.button("wallpaper",t("桌布","Wallpaper"),22,240)
+                self.button("brightness",t("亮度　","Brightness   ")+str(p["brightness"])+"/3",22,289)
+                self.button("save",t("省電模式","Power saving")+(" ON" if p["save"] else " OFF"),22,338)
             else:self.body(t("手機沒電了。地圖與任務仍可用 M、J 查看。","Battery flat. Press M or J outside the phone."),24,131)
-            self.button("bank",t("使用行動電源　","Power bank   ")+str(p["banks"]),22,322)
-            self.button("plug",t("使用插座　／　1 分鐘","Charge at outlet · 1 min"),22,378)
+            self.button("bank",t("使用行動電源　","Power bank   ")+str(p["banks"]),22,392 if app=="settings" else 322)
+            can_charge = p["power"] < 100
+            outlet = t("使用插座　／　1 分鐘","Charge at outlet · 1 min") if can_charge else t("電量已滿","Battery full")
+            self.button("plug",outlet,22,448 if app=="settings" else 378,enabled=can_charge)
             self.label(t("充電線","Cable")+("  OK" if p["cable"] else "  —"),24,561,15,FAINT)

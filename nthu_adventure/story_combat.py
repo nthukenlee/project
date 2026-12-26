@@ -172,8 +172,12 @@ class CampusBattle(Growth,OutbreakRun):
         """Freeze the input at windup. Indoor hits use floor coordinates, poses use screen axes."""
         if skill is None:
             accepted = self.start_attack(self.position + direction * 100, heavy)
-            if not accepted and tap and not self.swing and 0<self.attack_wait<=.115:
-                self.queued=(heading,Vector2(direction),heavy)
+            recovering = 0 < self.attack_wait <= .23
+            finishing_swing = 0 < self.swing.get("delay", 0) <= .12
+            if (not accepted and tap and self.status == "battle"
+                    and not self.heavy_windup and not self.case_carried
+                    and (recovering or finishing_swing)):
+                self.queued = (heading, Vector2(direction), heavy)
         else:
             if not 0 <= skill < len(self.skill_order):
                 return False
@@ -269,7 +273,7 @@ class CampusBattle(Growth,OutbreakRun):
         if self.status!="battle":
             self.queued=None
             return
-        if self.queued and not self.attack_wait:
+        if self.queued and not (self.attack_wait or self.swing or self.heavy_windup):
             heading,direction,heavy=self.queued
             self.queued=None
             self.directed_action(heading,direction,heavy=heavy,tap=False)
@@ -628,7 +632,7 @@ class StoryCombat:
         aim = run.position + Vector2(FACING[self.facing])*225
         before = tuple((enemy, enemy.hp) for enemy in run.enemies)
         health = run.hp
-        if FIELD.collidepoint(self.aim(self.game.mouse())):
+        if self.game.attack_pointer_clear(self.game.mouse()):
             left, _, right = self.game.desktop.buttons if self.game.desktop else pygame.mouse.get_pressed()
             if left or right:
                 self.directed(heavy=right,tap=False)
@@ -715,7 +719,7 @@ class StoryCombat:
         return self.run.directed_action(self.walk_facing, Vector2(FACING[self.walk_facing]), **action)
 
     def attack(self, mouse, button):
-        if not self.page and not self.cutin and FIELD.collidepoint(mouse):
+        if not self.page and not self.cutin and self.game.attack_pointer_clear(mouse):
             self.directed(heavy=button == 3)
 
     def select_upgrade(self, index):

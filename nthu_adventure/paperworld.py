@@ -25,6 +25,7 @@ INK = (48, 58, 54)
 PAPER = (245, 242, 230)
 SAGE = (98, 125, 111)
 TREE_CELL = 64
+NDX5_LOOK = {"civilian": 4, "gender": 0, "hair_color": 3, "shirt": 4}
 
 
 def load_image(name):
@@ -132,6 +133,8 @@ class Characters:
 
     @staticmethod
     def civilian_look(actor):
+        if actor.kind == "ndx5":
+            return NDX5_LOOK.copy()
         roles = {"worker": 2, "technician": 2, "clerk": 3, "stranger": 0,
                  "stage_host": 4, "witness": 1}
         identity = getattr(actor, "identity", -1)

@@ -245,10 +245,12 @@ class LastNight:
         humans=[]
         enemies=[]
         for i,q in enumerate(d["targets"]):
-            actor=Actor("hunter" if hidden else "student",tuple(q),identity=1+i,moving=hidden,
+            actor=Actor("hunter" if hidden else "student",tuple(q),identity=(4, 2, 3)[i],moving=hidden,
                         facing=facing(Vector2(q)-p),stride=tick*.045)
             (enemies if hidden else humans).append(actor)
-        if not hidden:humans.append(Actor("student",tuple(d["friend"]),identity=4,facing=facing(p-Vector2(d["friend"]))))
+        if not hidden:
+            friend = Vector2(d["friend"])
+            humans.append(Actor("ndx5", tuple(friend), facing=facing(p-friend)))
         hero=g.paper_actor(p,d["facing"])
         hero.appearance=d["look"]
         g.world.draw_view(g.canvas,camera,(),hero,d["moving"],tick,enemies=enemies,survivors=humans,clear_view=True)
